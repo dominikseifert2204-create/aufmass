@@ -2,15 +2,14 @@
 import assert from 'node:assert/strict';
 import { run } from './e2e-helper.mjs';
 
-await run('b', async ({ page, touch, tap, drag, settle, photo, out }) => {
+await run('b', async ({ page, touch, tap, drag, settle, openPhoto, out }) => {
   const type = async (keys) => { for (const k of keys) await page.tap(`[data-key="${k}"]`); };
   const ok = () => page.tap('[data-key=OK]');
   const active = () => page.textContent('#active-name');
   const entry = () => page.textContent('#entry');
   const list = () => page.$$eval('#measure-list .pick', (bs) => bs.map((b) => [...b.children].map((c) => c.textContent).join('=')));
 
-  await page.setInputFiles('#library-input', photo);
-  await page.waitForSelector('#empty', { state: 'hidden' });
+  await openPhoto();
   assert.equal(await page.isDisabled('#measure'), true);
   for (const y of [300, 400, 500, 600, 700]) await drag([200, y], [600, y]);
 

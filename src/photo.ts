@@ -13,6 +13,16 @@ function context(c: HTMLCanvasElement): CanvasRenderingContext2D {
   return ctx;
 }
 
+function toCanvas(src: CanvasImageSource, w: number, h: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = context(canvas);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, w, h);
+  return canvas;
+}
+
 /**
  * Lädt ein Foto und verkleinert es. Die Ausrichtung aus den Kameradaten
  * berücksichtigt der Browser beim Zeichnen eines Bildelements selbst.
@@ -24,16 +34,31 @@ export async function loadPhoto(file: Blob): Promise<HTMLCanvasElement> {
     img.src = url;
     await img.decode();
     const { w, h } = scaledSize(img.naturalWidth, img.naturalHeight);
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = context(canvas);
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, w, h);
-    return canvas;
+    return toCanvas(img, w, h);
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/** Gespeichertes, bereits verkleinertes Foto. */
+export const decode = loadPhoto;
+
+export function encode(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Foto konnte nicht umgewandelt werden.'))),
+      'image/jpeg',
+      0.9,
+    );
+  });
+}
+
+export function thumbnail(src: HTMLCanvasElement, edge: number): string {
+  const k = Math.min(1, edge / Math.max(src.width, src.height));
+  const c = toCanvas(src, Math.max(1, Math.round(src.width * k)), Math.max(1, Math.round(src.height * k)));
+  const url = c.toDataURL('image/jpeg', 0.75);
+  release(c);
+  return url;
 }
 
 export function rotated(src: HTMLCanvasElement, quarterTurns: number): HTMLCanvasElement {

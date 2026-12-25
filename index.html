@@ -10,11 +10,31 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <div id="error" role="alert" hidden><span id="error-text"></span><button id="error-close" type="button">OK</button></div>
+
+    <section id="library-view" class="view" hidden>
     <header class="bar">
-      <button id="camera" type="button"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>Kamera</button>
-      <button id="library" type="button"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5"/></svg>Mediathek</button>
+      <button id="back" type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Zurück</button>
+      <h1 id="title" class="spacer">Aufmaß</h1>
+      <button id="add" type="button" class="primary"></button>
+      <div id="photo-buttons" class="group">
+        <button id="camera" type="button"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>Kamera</button>
+        <button id="library" type="button"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5"/></svg>Mediathek</button>
+      </div>
+    </header>
+    <main id="library-main">
+      <p class="warn">Testversion Etappe c: Es gibt noch keine Sicherung. Bitte nur Testdaten verwenden.</p>
+      <p id="empty"></p>
+      <ul id="items"></ul>
+    </main>
+    <footer class="bar"><small id="storage"></small></footer>
+    </section>
+
+    <section id="editor-view" class="view" hidden>
+    <header class="bar">
+      <button id="editor-back" type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Zurück</button>
       <button id="rotate" type="button"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M17 3v4h-4"/></svg>Drehen</button>
-      <span class="spacer"></span>
+      <strong id="photo-name" class="spacer"></strong>
       <button id="finger" type="button" hidden><svg viewBox="0 0 24 24"><path d="M9 12V5a2 2 0 0 1 4 0v6l5 1v5l-2 4h-6l-5-6 2-1z"/></svg>Finger zeichnet</button>
       <button id="measure" type="button"><svg viewBox="0 0 24 24"><path d="M2 8h20v8H2zM6 8v4M10 8v4M14 8v4M18 8v4"/></svg><span id="measure-label">Messen</span></button>
       <button id="fit" type="button"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Ganzes Bild</button>
@@ -25,11 +45,6 @@
     <div id="workspace">
     <main id="stage">
       <canvas id="canvas" aria-label="Foto mit Maßlinien"></canvas>
-      <div id="empty">
-        <h1>Aufmaß</h1>
-        <p>Nimm ein Foto der Wand auf oder wähle eines aus der Mediathek.</p>
-        <p class="warn">Testversion Etappe b: Fotos, Linien und Maße werden noch nicht gespeichert.</p>
-      </div>
       <p id="hint" role="status"></p>
       <div id="selection" hidden>
         <button id="edit-text" type="button"></button>
@@ -67,9 +82,11 @@
       <button id="snap" type="button"><svg viewBox="0 0 24 24"><path d="M4 4v16h16M4 14h6v6"/></svg>Einrasten</button>
       <div class="group" id="colors" role="group" aria-label="Farbe"></div>
     </footer>
+    </section>
 
+    <div id="busy" role="status" hidden>Foto wird geladen …</div>
     <input id="camera-input" type="file" accept="image/*" capture="environment" hidden />
-    <input id="library-input" type="file" accept="image/*" hidden />
+    <input id="library-input" type="file" accept="image/*" multiple hidden />
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

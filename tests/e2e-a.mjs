@@ -2,14 +2,13 @@
 import assert from 'node:assert/strict';
 import { run } from './e2e-helper.mjs';
 
-await run('a', async ({ page, touch, tap, drag, pixel, settle, photo, out }) => {
+await run('a', async ({ page, touch, tap, drag, pixel, settle, openPhoto, out }) => {
   const hint = () => page.textContent('#hint');
   const pressed = (sel) => page.getAttribute(sel, 'aria-pressed');
   const undoOff = () => page.isDisabled('#undo');
 
   await page.screenshot({ path: `${out}/0-start.png` });
-  await page.setInputFiles('#library-input', photo);
-  await page.waitForSelector('#empty', { state: 'hidden' });
+  await openPhoto();
   await settle();
   const box = await page.locator('#canvas').boundingBox();
   // Ausrichtung: Rot ist oben

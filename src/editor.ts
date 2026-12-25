@@ -43,6 +43,8 @@ export class Editor {
   pending: Point | null = null;
 
   onChange: () => void = () => {};
+  /** Nach jeder Änderung an der Zeichnung, auch durch Rückgängig. */
+  onSave: (drawing: Drawing) => void = () => {};
   onPlaceNote: (at: Point) => void = () => {};
   onPickMeasure: (id: string) => void = () => {};
 
@@ -96,9 +98,6 @@ export class Editor {
 
   // ---------- Zustand ----------
 
-  get hasPhoto(): boolean {
-    return this.image !== null;
-  }
   get shapes(): readonly Shape[] {
     return this.history.present.shapes;
   }
@@ -118,15 +117,43 @@ export class Editor {
     return { w: this.image?.width ?? 1, h: this.image?.height ?? 1 };
   }
 
-  setPhoto(photo: HTMLCanvasElement): void {
+  open(photo: HTMLCanvasElement, drawing: Drawing): void {
+    this.close();
+    this.photo = this.image = photo;
+    this.history = new History<Drawing>(drawing);
+    this.syncImage();
+    this.fit();
+  }
+
+  close(): void {
     if (this.image !== this.photo) release(this.image);
     release(this.photo);
-    this.photo = this.image = photo;
+    this.photo = this.image = null;
     this.imageRotation = 0;
+    this.measuring = false;
     this.history = new History<Drawing>({ rotation: 0, shapes: [] });
     this.abort();
     this.pending = this.selectedId = this.activeId = null;
-    this.fit();
+    this.changed();
+  }
+
+  /** Foto mit allen Formen als neues Bild, längste Kante höchstens `edge` Pixel. */
+  renderPicture(edge: number): HTMLCanvasElement | null {
+    if (!this.image) return null;
+    const { w, h } = this.size;
+    const k = Math.min(1, edge / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k));
+    c.height = Math.max(1, Math.round(h * k));
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.image, 0, 0, c.width, c.height);
+    const style: RenderStyle = { u: Math.max(c.width, c.height) / 1000, unit: this.unit };
+    for (const s of this.shapes) {
+      drawShape(ctx, s, (p) => ({ x: p.x * c.width, y: p.y * c.height }), style);
+    }
+    return c;
   }
 
   setTool(tool: Tool): void {
@@ -198,14 +225,14 @@ export class Editor {
   undo(): void {
     this.abort();
     if (this.pending) this.pending = null;
-    else this.history.undo();
+    else if (this.history.undo()) this.save();
     this.syncImage();
   }
 
   redo(): void {
     this.abort();
     this.pending = null;
-    this.history.redo();
+    if (this.history.redo()) this.save();
     this.syncImage();
   }
 
@@ -214,6 +241,7 @@ export class Editor {
     this.pending = null;
     const d = this.history.present;
     this.history.commit({ rotation: (d.rotation + 1) % 4, shapes: d.shapes.map(rotateShape) });
+    this.save();
     this.syncImage();
   }
 
@@ -248,6 +276,11 @@ export class Editor {
 
   private commitShapes(shapes: readonly Shape[]): void {
     this.history.commit({ ...this.history.present, shapes });
+    this.save();
+  }
+
+  private save(): void {
+    this.onSave(this.history.present);
   }
 
   /** Gleicht das gedrehte Bild mit dem Stand aus Rückgängig/Wiederholen ab. */

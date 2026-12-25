@@ -24,7 +24,7 @@ async function serve() {
 }
 
 /** Startet die gebaute App in einem iPad-großen Browser und simuliert Finger. */
-export async function run(name, test) {
+export async function run(name, test, expectedErrors = []) {
   const [photo, out] = process.argv.slice(2);
   const server = await serve();
   const browser = await chromium.launch();
@@ -50,8 +50,25 @@ export async function run(name, test) {
       return [...c.getContext('2d').getImageData((x - r.left) * k, (y - r.top) * k, 1, 1).data].slice(0, 3);
     }, [x, y]);
     const settle = () => page.waitForTimeout(60);
-    await test({ page, touch, tap, drag, pixel, settle, photo, out });
-    assert.deepEqual(errors, []);
+    /** Legt über die Oberfläche etwas mit Namen an. */
+    const create = async (name) => {
+      await page.tap('#add');
+      await page.fill('dialog input', name);
+      await page.tap('dialog .primary');
+      await page.waitForSelector('dialog', { state: 'detached' });
+      await page.waitForFunction((n) => document.querySelector('#title').textContent.endsWith(n), name);
+    };
+    /** Neues Projekt mit Raum und einem geöffneten Foto. */
+    const openPhoto = async () => {
+      await create('Testhaus');
+      await create('Küche');
+      await page.setInputFiles('#library-input', photo);
+      await page.waitForSelector('#editor-view', { state: 'visible' });
+      await page.waitForSelector('#busy', { state: 'hidden' });
+      await settle();
+    };
+    await test({ page, ctx, touch, tap, drag, pixel, settle, create, openPhoto, photo, out });
+    assert.deepEqual(errors.filter((e) => !expectedErrors.some((x) => x.test(e))), []);
     console.log(`Etappe ${name}: alle Browserprüfungen bestanden`);
   } finally {
     await browser.close();
