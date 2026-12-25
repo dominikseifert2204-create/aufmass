@@ -245,19 +245,10 @@ dialog input, dialog textarea {
 #route-done { font-size: 17px; padding: 4px 24px; }
 
 /*
- * iPadOS zeichnet in installierten Web-Apps den oberen Rand weich. Ein fester, deckender
- * Streifen in Kopfzeilenfarbe und Abstand zu den Knöpfen sollen das unsichtbar machen.
+ * iPadOS zeichnet in installierten Web-Apps den oberen Rand weich, gemessen bis 36 px
+ * unter der Statusleiste. Abschalten lässt sich das nicht, deshalb beginnt der Inhalt darunter.
  */
 @media (display-mode: standalone) {
-  body::before {
-    content: '';
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: calc(env(safe-area-inset-top) + 8px);
-    background: var(--panel);
-    pointer-events: none;
-  }
-  header.bar { padding-top: calc(env(safe-area-inset-top) + 16px); }
+  header.bar, #error { padding-top: calc(env(safe-area-inset-top) + 38px); }
+  #error:not([hidden]) ~ .view header.bar { padding-top: 6px; }
 }
