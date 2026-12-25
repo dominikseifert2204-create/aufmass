@@ -1,0 +1,543 @@
+import {
+  clampPoint, clampViewport, dist, fitScale, fitViewport, handlesOf, rotateShape,
+  snapPoint, toImage, toScreen, translate, withHandle, zoomAt,
+  type Size, type Viewport,
+} from './geometry';
+import { History } from './history';
+import { COLORS, nextMeasureName, type Drawing, type Point, type Shape, type ShapeKind } from './model';
+import { release, rotated } from './photo';
+import { drawSelection, drawShape, hitDistance, type Project } from './render';
+
+export type Tool = 'select' | ShapeKind;
+
+/** Ab dieser Fingerbewegung gilt eine Berührung als Ziehen statt als Tippen. */
+const DRAG_START = 24;
+const EDIT_START = 6;
+const HANDLE_RADIUS = 30;
+const HIT_TOLERANCE = 24;
+const MIN_LENGTH = 8;
+const LOUPE_RADIUS = 78;
+const LOUPE_ZOOM = 2.5;
+
+type Gesture =
+  | { type: 'none' }
+  /** Wartet, bis alle Finger weg sind. */
+  | { type: 'blocked' }
+  | { type: 'draw'; id: number; start: Point; at: Point; dragging: boolean }
+  | { type: 'edit'; id: number; start: Point; at: Point; orig: Shape; handle: number; moving: boolean }
+  | { type: 'pan'; id: number; last: Point }
+  | { type: 'pinch'; ids: [number, number] };
+
+export class Editor {
+  tool: Tool = 'measure';
+  color: string = COLORS[0].value;
+  snap = true;
+  /** Wurde ein Stift benutzt, dienen Finger nur noch zum Zoomen und Verschieben. */
+  penSeen = false;
+  fingerDraws = true;
+  selectedId: string | null = null;
+  /** Einzeln gesetzter Startpunkt, dessen Endpunkt noch fehlt. */
+  pending: Point | null = null;
+
+  onChange: () => void = () => {};
+  onPlaceNote: (at: Point) => void = () => {};
+
+  private readonly ctx: CanvasRenderingContext2D;
+  private history = new History<Drawing>({ rotation: 0, shapes: [] });
+  private photo: HTMLCanvasElement | null = null;
+  private image: HTMLCanvasElement | null = null;
+  private imageRotation = 0;
+  private view: Size = { w: 1, h: 1 };
+  private vp: Viewport = { s: 1, tx: 0, ty: 0 };
+  private gesture: Gesture = { type: 'none' };
+  private draft: Shape | null = null;
+  private touches = new Map<number, Point>();
+  private ignored = new Set<number>();
+  private penId: number | null = null;
+  private frame = 0;
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Zeichenfläche nicht verfügbar.');
+    this.ctx = ctx;
+    canvas.addEventListener('pointerdown', (e) => this.down(e));
+    canvas.addEventListener('pointermove', (e) => this.move(e));
+    canvas.addEventListener('pointerup', (e) => this.up(e, false));
+    canvas.addEventListener('pointercancel', (e) => this.up(e, true));
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Safari: Lupe, Textauswahl und Seitenzoom auf der Zeichenfläche unterbinden.
+    for (const t of ['touchstart', 'touchmove'] as const) {
+      canvas.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+    }
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        if (!this.image) return;
+        const p = this.local(e);
+        this.vp = zoomAt(this.vp, Math.exp(-e.deltaY / 400), p, p, this.size, this.view);
+        this.redraw();
+      },
+      { passive: false },
+    );
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.resize();
+  }
+
+  // ---------- Zustand ----------
+
+  get hasPhoto(): boolean {
+    return this.image !== null;
+  }
+  get shapes(): readonly Shape[] {
+    return this.history.present.shapes;
+  }
+  get selected(): Shape | null {
+    return this.shapes.find((s) => s.id === this.selectedId) ?? null;
+  }
+  get canUndo(): boolean {
+    return this.pending !== null || this.history.canUndo;
+  }
+  get canRedo(): boolean {
+    return this.history.canRedo;
+  }
+  get zoomed(): boolean {
+    return this.image !== null && this.vp.s > fitScale(this.size, this.view) * 1.01;
+  }
+  private get size(): Size {
+    return { w: this.image?.width ?? 1, h: this.image?.height ?? 1 };
+  }
+
+  setPhoto(photo: HTMLCanvasElement): void {
+    if (this.image !== this.photo) release(this.image);
+    release(this.photo);
+    this.photo = this.image = photo;
+    this.imageRotation = 0;
+    this.history = new History<Drawing>({ rotation: 0, shapes: [] });
+    this.abort();
+    this.pending = this.selectedId = null;
+    this.fit();
+  }
+
+  setTool(tool: Tool): void {
+    this.abort();
+    this.tool = tool;
+    this.pending = null;
+    if (tool !== 'select') this.selectedId = null;
+    this.changed();
+  }
+
+  setColor(color: string): void {
+    this.color = color;
+    const s = this.selected;
+    if (s && s.color !== color) this.replace({ ...s, color });
+    this.changed();
+  }
+
+  fit(): void {
+    if (this.image) this.vp = fitViewport(this.size, this.view);
+    this.changed();
+  }
+
+  undo(): void {
+    this.abort();
+    if (this.pending) this.pending = null;
+    else this.history.undo();
+    this.syncImage();
+  }
+
+  redo(): void {
+    this.abort();
+    this.pending = null;
+    this.history.redo();
+    this.syncImage();
+  }
+
+  rotate(): void {
+    this.abort();
+    this.pending = null;
+    const d = this.history.present;
+    this.history.commit({ rotation: (d.rotation + 1) % 4, shapes: d.shapes.map(rotateShape) });
+    this.syncImage();
+  }
+
+  deleteSelected(): void {
+    this.abort();
+    const id = this.selectedId;
+    if (!this.selected) return;
+    this.commitShapes(this.shapes.filter((s) => s.id !== id));
+    this.selectedId = null;
+    this.changed();
+  }
+
+  setSelectedText(text: string): void {
+    const s = this.selected;
+    if (s && s.text !== text) this.replace({ ...s, text });
+    this.changed();
+  }
+
+  addNote(at: Point, text: string): void {
+    this.add('note', at, at, text);
+  }
+
+  private add(kind: ShapeKind, a: Point, b: Point, text: string): void {
+    const shape: Shape = { id: crypto.randomUUID(), kind, color: this.color, a, b, text, mm: null };
+    this.commitShapes([...this.shapes, shape]);
+    this.changed();
+  }
+
+  private replace(shape: Shape): void {
+    this.commitShapes(this.shapes.map((s) => (s.id === shape.id ? shape : s)));
+  }
+
+  private commitShapes(shapes: readonly Shape[]): void {
+    this.history.commit({ ...this.history.present, shapes });
+  }
+
+  /** Gleicht das gedrehte Bild mit dem Stand aus Rückgängig/Wiederholen ab. */
+  private syncImage(): void {
+    const r = this.history.present.rotation;
+    if (this.photo && r !== this.imageRotation) {
+      if (this.image !== this.photo) release(this.image);
+      this.image = rotated(this.photo, r);
+      this.imageRotation = r;
+      this.vp = fitViewport(this.size, this.view);
+    }
+    if (!this.selected) this.selectedId = null;
+    this.changed();
+  }
+
+  private changed(): void {
+    this.redraw();
+    this.onChange();
+  }
+
+  // ---------- Eingabe ----------
+
+  private local(e: MouseEvent): Point {
+    const r = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  private abort(): void {
+    this.draft = null;
+    this.gesture = { type: this.touches.size > 0 || this.penId !== null ? 'blocked' : 'none' };
+  }
+
+  private down(e: PointerEvent): void {
+    if (!this.image || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    this.canvas.setPointerCapture(e.pointerId);
+    const p = this.local(e);
+
+    if (e.pointerType === 'pen') {
+      if (!this.penSeen) {
+        this.penSeen = true;
+        this.fingerDraws = false;
+      }
+      // Aufliegender Handballen: bisherige Berührungen verwerfen.
+      for (const id of this.touches.keys()) this.ignored.add(id);
+      this.touches.clear();
+      this.draft = null;
+      this.penId = e.pointerId;
+      this.begin(e.pointerId, p);
+      this.changed();
+      return;
+    }
+
+    if (this.penId !== null || this.touches.size >= 2) {
+      this.ignored.add(e.pointerId);
+      return;
+    }
+    this.touches.set(e.pointerId, p);
+    if (this.touches.size === 2) {
+      this.draft = null;
+      const [a, b] = [...this.touches.keys()];
+      this.gesture = { type: 'pinch', ids: [a!, b!] };
+    } else if (e.pointerType === 'touch' && !this.fingerDraws) {
+      this.gesture = { type: 'pan', id: e.pointerId, last: p };
+    } else {
+      this.begin(e.pointerId, p);
+    }
+    this.redraw();
+  }
+
+  private begin(id: number, p: Point): void {
+    if (this.tool !== 'select') {
+      this.gesture = { type: 'draw', id, start: p, at: p, dragging: false };
+      this.updateDraw(p);
+      return;
+    }
+    const sel = this.selected;
+    if (sel) {
+      let best = -1;
+      let bestD = HANDLE_RADIUS;
+      handlesOf(sel).forEach((h, i) => {
+        const d = dist(this.project(h), p);
+        if (d <= bestD) {
+          bestD = d;
+          best = i;
+        }
+      });
+      if (best >= 0) {
+        this.gesture = { type: 'edit', id, start: p, at: p, orig: sel, handle: best, moving: false };
+        return;
+      }
+    }
+    const hit = this.hit(p);
+    this.selectedId = hit?.id ?? null;
+    this.gesture = hit
+      ? { type: 'edit', id, start: p, at: p, orig: hit, handle: -1, moving: false }
+      : { type: 'pan', id, last: p };
+    this.changed();
+  }
+
+  private move(e: PointerEvent): void {
+    if (this.ignored.has(e.pointerId)) return;
+    const p = this.local(e);
+    const g = this.gesture;
+
+    if (g.type === 'pinch') {
+      const [ia, ib] = g.ids;
+      const a0 = this.touches.get(ia);
+      const b0 = this.touches.get(ib);
+      if (!a0 || !b0 || (e.pointerId !== ia && e.pointerId !== ib)) return;
+      this.touches.set(e.pointerId, p);
+      const a1 = this.touches.get(ia)!;
+      const b1 = this.touches.get(ib)!;
+      const mid = (q: Point, r: Point) => ({ x: (q.x + r.x) / 2, y: (q.y + r.y) / 2 });
+      const factor = dist(a1, b1) / Math.max(1, dist(a0, b0));
+      this.vp = zoomAt(this.vp, factor, mid(a0, b0), mid(a1, b1), this.size, this.view);
+      this.redraw();
+      return;
+    }
+
+    if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, p);
+    if (g.type === 'none' || g.type === 'blocked' || g.id !== e.pointerId) return;
+
+    if (g.type === 'pan') {
+      this.vp = clampViewport(
+        { ...this.vp, tx: this.vp.tx + p.x - g.last.x, ty: this.vp.ty + p.y - g.last.y },
+        this.size,
+        this.view,
+      );
+      g.last = p;
+    } else if (g.type === 'draw') {
+      g.at = p;
+      if (dist(p, g.start) > DRAG_START) g.dragging = true;
+      this.updateDraw(p);
+    } else {
+      g.at = p;
+      if (dist(p, g.start) > EDIT_START) g.moving = true;
+      if (g.moving) this.draft = this.edited(g.orig, g.handle, g.start, p);
+    }
+    this.redraw();
+  }
+
+  private up(e: PointerEvent, cancelled: boolean): void {
+    if (this.ignored.delete(e.pointerId)) return;
+    const wasPen = this.penId === e.pointerId;
+    if (!wasPen && !this.touches.has(e.pointerId)) return;
+    if (wasPen) this.penId = null;
+    this.touches.delete(e.pointerId);
+
+    const g = this.gesture;
+    const draft = this.draft;
+    this.draft = null;
+    this.gesture = { type: this.touches.size > 0 ? 'blocked' : 'none' };
+
+    if (!cancelled && g.type === 'draw' && g.id === e.pointerId) this.finishDraw(g, draft);
+    if (!cancelled && g.type === 'edit' && g.id === e.pointerId && draft) this.replace(draft);
+    this.changed();
+  }
+
+  // ---------- Zeichnen und Ändern ----------
+
+  private updateDraw(p: Point): void {
+    const g = this.gesture;
+    if (g.type !== 'draw' || this.tool === 'select' || this.tool === 'note') return;
+    const a = this.pending ?? (g.dragging ? this.imagePoint(g.start) : null);
+    if (!a) {
+      this.draft = null;
+      return;
+    }
+    let b = this.imagePoint(p);
+    if (this.tool === 'measure' && this.snap) b = snapPoint(a, b, this.size);
+    this.draft = { id: 'draft', kind: this.tool, color: this.color, a, b, text: '', mm: null };
+  }
+
+  private finishDraw(g: Extract<Gesture, { type: 'draw' }>, draft: Shape | null): void {
+    if (this.tool === 'select') return;
+    if (this.tool === 'note') {
+      this.onPlaceNote(this.imagePoint(g.at));
+      return;
+    }
+    if (!draft) {
+      this.pending = this.imagePoint(g.at);
+      return;
+    }
+    if (dist(this.project(draft.a), this.project(draft.b)) < MIN_LENGTH) return;
+    this.pending = null;
+    const name = draft.kind === 'measure' ? nextMeasureName(this.shapes) : '';
+    this.add(draft.kind, draft.a, draft.b, name);
+  }
+
+  private edited(orig: Shape, handle: number, from: Point, to: Point): Shape {
+    const f = toImage(from, this.size, this.vp);
+    const t = toImage(to, this.size, this.vp);
+    const dx = t.x - f.x;
+    const dy = t.y - f.y;
+    if (handle < 0) return translate(orig, dx, dy);
+    const h = handlesOf(orig)[handle]!;
+    let p = clampPoint({ x: h.x + dx, y: h.y + dy });
+    if (orig.kind === 'measure' && this.snap) {
+      p = snapPoint(handle === 0 ? orig.b : orig.a, p, this.size);
+    }
+    return withHandle(orig, handle, p);
+  }
+
+  private hit(p: Point): Shape | null {
+    let best: Shape | null = null;
+    let bestD = Infinity;
+    for (const s of this.shapes) {
+      const d = hitDistance(this.ctx, s, p, this.project, this.unit, HIT_TOLERANCE);
+      if (d < Infinity && d <= bestD) {
+        best = s;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  private imagePoint(p: Point): Point {
+    return clampPoint(toImage(p, this.size, this.vp));
+  }
+
+  // ---------- Darstellung ----------
+
+  private readonly project: Project = (p) => toScreen(p, this.size, this.vp);
+
+  private get unit(): number {
+    const { w, h } = this.size;
+    return Math.max(0.75, (fitScale(this.size, this.view) * Math.max(w, h)) / 1000);
+  }
+
+  private resize(): void {
+    const r = this.canvas.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return;
+    const wasFit = !this.zoomed;
+    // Sichtbare Bildmitte beim Drehen des iPads beibehalten.
+    const center = toImage({ x: this.view.w / 2, y: this.view.h / 2 }, this.size, this.vp);
+    this.view = { w: r.width, h: r.height };
+    const dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.round(r.width * dpr);
+    this.canvas.height = Math.round(r.height * dpr);
+    if (this.image) {
+      if (wasFit) {
+        this.vp = fitViewport(this.size, this.view);
+      } else {
+        const c = toScreen(center, this.size, { ...this.vp, tx: 0, ty: 0 });
+        this.vp = clampViewport(
+          { s: this.vp.s, tx: r.width / 2 - c.x, ty: r.height / 2 - c.y },
+          this.size,
+          this.view,
+        );
+      }
+    }
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.paint();
+    this.onChange();
+  }
+
+  private redraw(): void {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.paint();
+    });
+  }
+
+  private paint(): void {
+    const ctx = this.ctx;
+    const dpr = this.canvas.width / this.view.w;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, this.view.w, this.view.h);
+    if (!this.image) return;
+    this.paintScene(this.vp, this.unit);
+    this.paintLoupe();
+  }
+
+  private paintScene(vp: Viewport, u: number): void {
+    const ctx = this.ctx;
+    const img = this.image!;
+    const project: Project = (p) => toScreen(p, this.size, vp);
+    ctx.drawImage(img, vp.tx, vp.ty, img.width * vp.s, img.height * vp.s);
+    for (const s of this.shapes) {
+      drawShape(ctx, this.draft?.id === s.id ? this.draft : s, project, u);
+    }
+    if (this.draft?.id === 'draft') drawShape(ctx, this.draft, project, u);
+    if (this.pending && !this.draft) this.cross(project(this.pending), 16);
+    const sel = this.selected;
+    if (sel) drawSelection(ctx, this.draft?.id === sel.id ? this.draft : sel, project, u);
+  }
+
+  private cross(p: Point, r: number): void {
+    const ctx = this.ctx;
+    ctx.lineCap = 'butt';
+    for (const [style, width] of [['#000000', 4], ['#ffffff', 1.5]] as const) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(p.x - r, p.y);
+      ctx.lineTo(p.x + r, p.y);
+      ctx.moveTo(p.x, p.y - r);
+      ctx.lineTo(p.x, p.y + r);
+      ctx.stroke();
+    }
+  }
+
+  /** Bildpunkt, der gerade gesetzt wird, und die Fingerposition. */
+  private loupeTarget(): { point: Point; finger: Point } | null {
+    const g = this.gesture;
+    if (g.type === 'draw' && this.tool !== 'note') {
+      return { point: this.draft?.b ?? this.imagePoint(g.at), finger: g.at };
+    }
+    if (g.type === 'edit' && g.handle >= 0) {
+      return { point: handlesOf(this.draft ?? g.orig)[g.handle]!, finger: g.at };
+    }
+    return null;
+  }
+
+  private paintLoupe(): void {
+    const t = this.loupeTarget();
+    if (!t) return;
+    const ctx = this.ctx;
+    const R = LOUPE_RADIUS;
+    const gap = 55;
+    const cx = Math.min(this.view.w - R - 6, Math.max(R + 6, t.finger.x));
+    let c = { x: cx, y: t.finger.y - R - gap };
+    if (c.y < R + 6) {
+      // Oben kein Platz: neben den Finger, zur freieren Seite.
+      const side = t.finger.x > this.view.w / 2 ? -1 : 1;
+      c = { x: t.finger.x + side * (R + gap), y: Math.max(R + 6, t.finger.y) };
+    }
+    const s = this.vp.s * LOUPE_ZOOM;
+    const o = toScreen(t.point, this.size, { s, tx: 0, ty: 0 });
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, R, 0, Math.PI * 2);
+    ctx.fillStyle = '#14202b';
+    ctx.fill();
+    ctx.clip();
+    this.paintScene({ s, tx: c.x - o.x, ty: c.y - o.y }, this.unit * 0.6);
+    this.cross(c, R);
+    ctx.restore();
+    for (const [style, width] of [['#000000', 7], ['#ffffff', 4]] as const) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, R, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+}
