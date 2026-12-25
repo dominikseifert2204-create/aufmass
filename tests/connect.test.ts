@@ -63,3 +63,18 @@ it('Symbole liegen immer vorne', () => {
   const m: Shape = { ...box('m', p(0, 0)), kind: 'measure' };
   expect(layered([box('d', p(0, 0)), m, cable('L1', p(0, 0), p(1, 1))]).map((s) => s.id)).toEqual(['L1', 'm', 'd']);
 });
+
+it('verschiedene Farben verbinden sich nicht direkt, wohl aber über eine Dose', () => {
+  const at = p(0.5, 0.5);
+  const red = cable('L1', p(0.1, 0.5), p(0.9, 0.5));
+  const blue = { ...cable('L2', at, p(0.5, 0.9)), color: '#0a6cff' };
+  expect(join([red, blue], at, 'L2')).toEqual([red, blue]);
+  const old = [cable('L1', p(0.1, 0.5), at, p(0.9, 0.5)), blue];
+  expect(jointsOf(old)).toEqual([]);
+  const to = p(0.6, 0.6);
+  expect(moveConnected(old, old[0]!, withPoints(old[0]!, [p(0.1, 0.5), to, p(0.9, 0.5)]), 1)[1]).toEqual(blue);
+  const d = box('d', at);
+  const viaBox = moveConnected([...old, d], d, { ...d, a: to, b: to }, -1);
+  expect(viaBox[0]!.points![1]).toEqual(to);
+  expect(viaBox[1]!.a).toEqual(to);
+});

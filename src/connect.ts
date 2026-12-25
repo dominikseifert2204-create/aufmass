@@ -3,13 +3,17 @@ import type { Point, Shape } from './model';
 
 /**
  * Verbunden heißt: ein Leitungspunkt liegt genau auf der Mitte eines Symbols oder auf einem
- * Punkt einer anderen Leitung. Dafür braucht es keine zusätzlichen Daten, und Drehen,
+ * Punkt einer anderen Leitung derselben Farbe. Verschiedenfarbige Leitungen verbinden sich nie
+ * direkt, dürfen aber an derselben Dose enden. Dafür braucht es keine zusätzlichen Daten, und Drehen,
  * Rückgängig und ältere Sicherungen funktionieren unverändert.
  */
 export const same = (p: Point, q: Point) => p.x === q.x && p.y === q.y;
 
 const symbolAt = (shapes: readonly Shape[], p: Point) => shapes.some((s) => s.kind === 'symbol' && same(s.a, p));
 const touches = (s: Shape, p: Point) => s.kind === 'cable' && pointsOf(s).some((q) => same(p, q));
+
+/** Darf sich `s` direkt mit der Leitung `cable` verbinden? Symbole nehmen jede Farbe an. */
+export const matches = (s: Pick<Shape, 'kind' | 'color'>, cable: Shape) => s.kind !== 'cable' || s.color === cable.color;
 
 /** Punkt auf der Strecke a-b, der p am nächsten liegt, gerechnet in Bildpixeln. */
 function nearestOn(a: Point, b: Point, p: Point, img: Size): Point {
@@ -62,9 +66,10 @@ export function magnet(shapes: readonly Shape[], finger: Point, aligned: Point, 
 }
 
 /** Gibt Leitungen, auf deren Strecke p liegt, dort einen eigenen Punkt. */
-export function join(shapes: readonly Shape[], p: Point, exceptId: string): readonly Shape[] {
+export function join(shapes: readonly Shape[], p: Point, id: string): readonly Shape[] {
+  const own = shapes.find((s) => s.id === id);
   return shapes.map((s) => {
-    if (s.kind !== 'cable' || s.id === exceptId || touches(s, p)) return s;
+    if (s.kind !== 'cable' || s === own || touches(s, p) || (own && !matches(own, s))) return s;
     const pts = pointsOf(s);
     const i = pts.findIndex((b, k) => k > 0 && dist(p, nearestOn(pts[k - 1]!, b, p, { w: 1, h: 1 })) < 1e-9);
     return i < 0 ? s : withPoints(s, [...pts.slice(0, i), p, ...pts.slice(i)]);
@@ -91,7 +96,7 @@ export function moveConnected(shapes: readonly Shape[], orig: Shape, next: Shape
     const to = pointsOf(next).map((p, i) => {
       const old = from[i]!;
       const end = i === 0 || i === from.length - 1;
-      const held = symbolAt(others, old) || (end && others.some((s) => touches(s, old)));
+      const held = symbolAt(others, old) || (end && others.some((s) => matches(orig, s) && touches(s, old)));
       if (handle < 0 && held) return old;
       if (!held && !same(old, p)) moves.push([old, p]);
       return p;
@@ -101,7 +106,7 @@ export function moveConnected(shapes: readonly Shape[], orig: Shape, next: Shape
   const moved = (p: Point) => moves.find(([from]) => same(from, p))?.[1] ?? p;
   return shapes.map((s) => {
     if (s.id === orig.id) return next;
-    return moves.some(([from]) => touches(s, from)) ? withPoints(s, pointsOf(s).map(moved)) : s;
+    return matches(orig, s) && moves.some(([from]) => touches(s, from)) ? withPoints(s, pointsOf(s).map(moved)) : s;
   });
 }
 
@@ -110,7 +115,8 @@ export function straighten(points: Point[], shapes: readonly Shape[], id: string
   const n = points.length;
   const [q, p, end] = points.slice(-3);
   if (n < 3 || !q || !p || !end) return points;
-  if (symbolAt(shapes, p) || shapes.some((s) => s.id !== id && touches(s, p))) return points;
+  const own = shapes.find((s) => s.id === id);
+  if (symbolAt(shapes, p) || shapes.some((s) => s !== own && (!own || matches(own, s)) && touches(s, p))) return points;
   const s = snapPoint(end, p, img);
   // Der Abschnitt davor muss dabei waagerecht oder senkrecht bleiben.
   if (same(s, p) || same(s, q) || (s.x !== p.x ? q.y !== p.y : q.x !== p.x)) return points;
@@ -123,7 +129,7 @@ export function jointsOf(shapes: readonly Shape[]): { p: Point; color: string }[
   for (const s of shapes) {
     if (s.kind !== 'cable') continue;
     for (const p of pointsOf(s)) {
-      const key = `${p.x}|${p.y}`;
+      const key = `${p.x}|${p.y}|${s.color}`;
       const e = seen.get(key) ?? { p, color: s.color, ids: new Set<string>() };
       e.ids.add(s.id);
       seen.set(key, e);

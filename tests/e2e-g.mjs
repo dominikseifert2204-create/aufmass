@@ -89,6 +89,21 @@ await run('g', async ({ page, tap, drag, touch, pixel, settle, openPhoto, out })
   assert.notDeepEqual((await get('L3')).a, socket.a);
   await page.screenshot({ path: `${out}/g3-ende.png` });
 
+  // Andere Farbe: keine Verbindung mit der Leitung, aber mit der Dose
+  await page.tap('#snap'); await page.tap('#route-done');
+  await page.waitForSelector('dialog'); await page.tap('dialog .primary');
+  await page.waitForSelector('dialog', { state: 'detached' }); await settle();
+  await page.tap('[aria-label=Grün]');
+  l1 = await get('L1'); const before = l1.points.length;
+  const on = await mid(l1);
+  await tap(on[0] - 120, on[1]); await tap(...on); await settle();
+  assert.equal((await get('L1')).points.length, before, 'grün verbindet sich nicht mit blau');
+  await page.tap('[aria-label=Blau]'); await settle();
+  await page.tap('[aria-label=Grün]'); await settle();
+  await tap(...await pos(socket.a)); await settle();
+  assert.deepEqual((await get('L4')).b, socket.a, 'an der Dose schon');
+  await page.screenshot({ path: `${out}/g4-farben.png` });
+
   async function pos(p) {
     return page.evaluate(({ x, y }) => {
       const r = document.querySelector('#canvas').getBoundingClientRect(); const k = Math.min(r.width / 2250, r.height / 3000);

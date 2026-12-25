@@ -3,7 +3,7 @@ import {
   pointsOf, snapCorner, snapPoint, toImage, toScreen, translate, withHandle, withPoints, zoomAt,
   type Size, type Viewport,
 } from './geometry';
-import { carries, join, magnet, moveConnected, straighten } from './connect';
+import { carries, join, magnet, matches, moveConnected, straighten } from './connect';
 import { History } from './history';
 import { COLORS, nextName, type Drawing, type Point, type Shape, type ShapeKind, type SymbolKind } from './model';
 import { release, rotated } from './photo';
@@ -492,7 +492,7 @@ export class Editor {
   // ---------- Zeichnen und Ändern ----------
 
   /** Verbindungsziel nahe am Finger, nur bei eingeschaltetem Einrasten. */
-  private findTarget(p: Point, kind: ShapeKind, skip: (s: Shape) => boolean, aligned?: Point, from?: Point): Point | null {
+  private findTarget(p: Point, kind: ShapeKind, skip: (s: Shape) => boolean, aligned?: Point, from?: Point, color = this.color): Point | null {
     if (!this.snap || (kind !== 'cable' && kind !== 'symbol')) return null;
     const at = this.imagePoint(p);
     return magnet(this.shapes, at, aligned ?? at, {
@@ -500,7 +500,7 @@ export class Editor {
       scale: this.vp.s,
       reach: { symbol: SYMBOL_RADIUS * this.scaleUnit + 10, point: 24, line: 18 },
       symbols: kind === 'cable',
-      skip,
+      skip: (s) => skip(s) || (s.kind === 'cable' && !matches({ kind, color }, s)),
       from,
     });
   }
@@ -519,7 +519,7 @@ export class Editor {
     }
     let b = this.imagePoint(p);
     if ((this.tool === 'measure' || this.tool === 'cable') && this.snap) b = snapPoint(a, b, this.size);
-    this.target = this.findTarget(p, tool, (s) => s.id === route?.id, b, a);
+    this.target = this.findTarget(p, tool, (s) => s.id === route?.id, b, a, route?.color);
     b = this.target ?? b;
     if (route) {
       const points = [...pointsOf(route), b];
@@ -582,7 +582,7 @@ export class Editor {
       const near = [pts[handle - 1], pts[handle + 1]].filter((q) => q !== undefined);
       const finger = toScreen(p, this.size, this.vp);
       p = snapCorner(p, near, this.size);
-      this.target = this.findTarget(finger, 'cable', skip, p);
+      this.target = this.findTarget(finger, 'cable', skip, p, undefined, orig.color);
       p = this.target ?? p;
     }
     return withHandle(orig, handle, p);
