@@ -2,7 +2,7 @@ import { keepHeight } from './viewport';
 import * as db from './db';
 import { askChoice, askText, shareFile } from './dialogs';
 import { Editor, type Tool } from './editor';
-import { exportBackup, exportCsv, exportPdf, exportPng, importBackup } from './export';
+import { exportBackup, exportBook, exportCsv, exportPdf, exportPng, importBackup } from './export';
 import { KeypadSource } from './keypad';
 import { Library, type Place } from './library';
 import { MeasurePanel } from './measure-panel';
@@ -251,10 +251,16 @@ async function exportHere(): Promise<void> {
   let file: File | undefined;
   if (place.view === 'project') {
     const { id } = place;
+    const rooms = new Set((await db.listRooms()).filter((r) => r.projectId === id).map((r) => r.id));
+    const printable = (await db.listPhotos()).some((p) => rooms.has(p.roomId));
     const choice = await askChoice('Projekt exportieren', [
+      ...(printable
+        ? [{ value: 'book' as const, label: 'Heft zum Drucken (PDF)', info: 'Deckblatt, Inhalt und alle Räume, eine A4-Seite je Foto' }]
+        : []),
       { value: 'backup' as const, label: 'Sicherung', info: 'Ganzes Projekt als eine Datei, kann wieder eingespielt werden' },
       csv,
     ]);
+    if (choice === 'book') file = await busy('Heft wird erstellt …', () => exportBook(id, unit));
     if (choice === 'backup') return backup(id);
     if (choice === 'csv') file = await busy('Maßliste wird erstellt …', () => exportCsv(id, null, unit));
   } else if (place.view === 'room') {

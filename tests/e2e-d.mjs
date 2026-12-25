@@ -49,9 +49,10 @@ await run('d', async ({ page, drag, settle, openPhoto, photo, out }) => {
   await page.tap('#backup-now');
   assert.match(await save('d-sicherung.zip'), /^WoKabelHeft-Sicherung_Testhaus_.*\.zip$/);
   await page.waitForSelector('#reminder', { state: 'hidden' });
-  // Export-Menü des Projekts bietet beides an
+  // Export-Menü des Projekts bietet Heft, Sicherung und Maßliste an
   await page.tap('#export');
-  assert.equal(await page.locator('dialog .choices button').count(), 2);
+  await page.waitForSelector('dialog .choices button');
+  assert.equal(await page.locator('dialog .choices button').count(), 3);
   await page.tap('dialog .dialog-row button'); await dialogDone();
 
   // Nach einer Änderung kommt die Erinnerung wieder

@@ -2,7 +2,8 @@ import { parseBackup, type Backup } from './backup';
 import { writeCsv } from './csv';
 import * as db from './db';
 import { legendOf } from './legend';
-import { writePdf, type PdfPage } from './pdf';
+import { SYMBOLS, type Shape } from './model';
+import { writePdf, type PdfCover, type PdfImage, type PdfPage } from './pdf';
 import { decode, encode, release, rotated } from './photo';
 import { renderPicture } from './render';
 import type { Unit } from './units';
@@ -49,24 +50,75 @@ export async function exportPng(photo: db.Photo, unit: Unit): Promise<File> {
   return new File([blob], fileName([project.name, room.name, photo.name], 'png'), { type: 'image/png' });
 }
 
-export async function exportPdf(roomId: string, unit: Unit): Promise<File> {
-  const room = required(await db.getRoom(roomId));
-  const project = required(await db.getProject(room.projectId));
-  const photos = await photosOf(roomId);
+async function pagesOf(project: db.Project, room: db.Room, unit: Unit, section?: number): Promise<PdfPage[]> {
+  const photos = await photosOf(room.id);
   const pages: PdfPage[] = [];
   for (const [i, photo] of photos.entries()) {
     const canvas = await picture(photo, unit, PDF_EDGE);
-    const blob = await encode(canvas);
     pages.push({
       title: `${project.name} › ${room.name} › ${photo.name}   (${i + 1}/${photos.length})`,
-      jpeg: new Uint8Array(await blob.arrayBuffer()),
-      width: canvas.width,
-      height: canvas.height,
+      ...(await jpegOf(canvas)),
       legend: legendOf(photo.shapes, unit),
+      ...(section === undefined ? {} : { section }),
     });
-    release(canvas);
   }
+  return pages;
+}
+
+async function jpegOf(canvas: HTMLCanvasElement): Promise<PdfImage> {
+  const { width, height } = canvas;
+  const blob = await encode(canvas);
+  release(canvas);
+  return { jpeg: new Uint8Array(await blob.arrayBuffer()), width, height };
+}
+
+/** Alle Symbole mit Namen, genauso gezeichnet wie auf den Fotos. */
+function symbolKey(): HTMLCanvasElement {
+  const blank = document.createElement('canvas');
+  blank.width = 2000;
+  blank.height = 180;
+  const ctx = blank.getContext('2d');
+  if (!ctx) throw new Error('Zeichenfläche nicht verfügbar.');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, blank.width, blank.height);
+  const shapes = SYMBOLS.map(({ value, name }, i): Shape => {
+    const at = { x: (i + 0.5) / SYMBOLS.length, y: 0.32 };
+    return { id: value, kind: 'symbol', symbol: value, color: '#000000', a: at, b: at, text: name, mm: null };
+  });
+  const canvas = renderPicture(blank, shapes, 'cm', blank.width);
+  release(blank);
+  return canvas;
+}
+
+export async function exportPdf(roomId: string, unit: Unit): Promise<File> {
+  const room = required(await db.getRoom(roomId));
+  const project = required(await db.getProject(room.projectId));
+  const pages = await pagesOf(project, room, unit);
   return new File([writePdf(pages)], fileName([project.name, room.name], 'pdf'), { type: 'application/pdf' });
+}
+
+/** Ganzes Projekt zum Ausdrucken: Deckblatt mit Inhalt, danach alle Räume. */
+export async function exportBook(projectId: string, unit: Unit): Promise<File> {
+  const project = required(await db.getProject(projectId));
+  const pages: PdfPage[] = [];
+  const sections: PdfCover['sections'] = [];
+  for (const room of await roomsOf(projectId)) {
+    const own = await pagesOf(project, room, unit, sections.length);
+    sections.push({ name: room.name, photos: own.length });
+    pages.push(...own);
+  }
+  if (pages.length === 0) throw new Error('Keine Fotos im Projekt');
+  const cover: PdfCover = {
+    title: project.name,
+    date: `Stand: ${new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`,
+    sections,
+    key: await jpegOf(symbolKey()),
+    notes: [
+      'Dicker Punkt: Leitungen sind verbunden. Ohne Punkt kreuzen sie sich nur.',
+      'Die Fotos sind nicht maßstäblich. Vor dem Bohren zusätzlich mit einem Leitungssucher prüfen.',
+    ],
+  };
+  return new File([writePdf(pages, cover)], fileName([project.name, 'Heft'], 'pdf'), { type: 'application/pdf' });
 }
 
 /** Maßliste eines Raums oder des ganzen Projekts. */

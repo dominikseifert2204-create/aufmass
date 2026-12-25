@@ -12,6 +12,6 @@ Installation auf dem iPad: Adresse in Safari öffnen, Teilen > Zum Home-Bildschi
     npm test         # Unit-Tests
     npm run build    # Typprüfung und fertige App in dist/
 
-Browsertest (braucht Playwright): `node tests/e2e-a.mjs <Foto> <Ausgabeordner>` (ebenso `e2e-b.mjs`, `e2e-c.mjs`, `e2e-d.mjs`, `e2e-e.mjs`, `e2e-f.mjs`, `e2e-g.mjs`, `e2e-h.mjs`)
+Browsertest (braucht Playwright): `node tests/e2e-a.mjs <Foto> <Ausgabeordner>` (ebenso `e2e-b.mjs`, `e2e-c.mjs`, `e2e-d.mjs`, `e2e-e.mjs`, `e2e-f.mjs`, `e2e-g.mjs`, `e2e-h.mjs`, `e2e-i.mjs`)
 
 Jeder Push auf `main` veröffentlicht die App über GitHub Pages.

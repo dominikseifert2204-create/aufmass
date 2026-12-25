@@ -1,12 +1,34 @@
 import type { LegendGroup } from './legend';
 import { wrap } from './render';
 
-export interface PdfPage {
-  title: string;
+export interface PdfImage {
   jpeg: Uint8Array<ArrayBuffer>;
   width: number;
   height: number;
+}
+
+export interface PdfPage extends PdfImage {
+  title: string;
   legend: LegendGroup[];
+  /** Nummer des Raums auf dem Deckblatt. */
+  section?: number;
+}
+
+export interface PdfCover {
+  title: string;
+  date: string;
+  sections: { name: string; photos: number }[];
+  /** Zeichenerklärung */
+  key: PdfImage;
+  notes: string[];
+}
+
+interface Sheet {
+  content: string;
+  w: number;
+  h: number;
+  image: PdfImage | null;
+  section?: number | undefined;
 }
 
 const A4 = [595.28, 841.89] as const;
@@ -76,8 +98,55 @@ function drawRows(rows: Row[], top: number): string {
   return out.join('\n');
 }
 
+const line = (font: 1 | 2, size: number, x: number, y: number, text: string) =>
+  `BT /F${font} ${size} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfText(text)} Tj ET\n`;
+
+/** Deckblatt mit Inhaltsverzeichnis; `body` sind die Seiten, die danach kommen. */
+function coverSheets(cover: PdfCover, body: Sheet[]): Sheet[] {
+  const [w, h] = A4;
+  const left = 56;
+  const right = w - left - 40;
+  const step = 20;
+  const titles = wrap(cover.title, 34).slice(0, 4);
+  const listTop = h - 130 - titles.length * 32 - 70;
+  const keyHeight = ((w - 2 * left) / cover.key.width) * cover.key.height;
+  const bottom = MARGIN + 34 + cover.notes.length * ROW + keyHeight + 40;
+  const onFirst = Math.floor((listTop - bottom) / step);
+  const perSheet = Math.floor((h - 2 * MARGIN - 60) / step);
+  const more = Math.ceil(Math.max(0, cover.sections.length - onFirst) / perSheet);
+  const entry = (i: number, y: number) => {
+    const s = cover.sections[i]!;
+    const at = body.findIndex((b) => b.section === i);
+    const count = s.photos === 0 ? 'keine Fotos' : s.photos === 1 ? '1 Foto' : `${s.photos} Fotos`;
+    const name = s.name.length > 44 ? `${s.name.slice(0, 43)}…` : s.name;
+    return (
+      line(2, 12, left, y, name) +
+      line(2, 12, right - 90, y, count) +
+      (at < 0 ? '' : line(2, 12, right, y, `Seite ${at + 2 + more}`))
+    );
+  };
+  let content = line(2, 14, left, h - 100, 'WoKabelHeft');
+  titles.forEach((t, i) => (content += line(1, 26, left, h - 136 - i * 32, t)));
+  content += line(2, 12, left, listTop + 62, cover.date);
+  content += line(1, 14, left, listTop + 22, 'Inhalt');
+  cover.sections.slice(0, onFirst).forEach((_, i) => (content += entry(i, listTop - i * step)));
+  const keyY = MARGIN + 34 + cover.notes.length * ROW;
+  content += line(1, 14, left, keyY + keyHeight + 8, 'Zeichenerklärung');
+  content += `q ${(w - 2 * left).toFixed(2)} 0 0 ${keyHeight.toFixed(2)} ${left} ${keyY.toFixed(2)} cm /Im Do Q\n`;
+  cover.notes.forEach((n, i) => (content += line(2, TEXT, left, keyY - 18 - i * ROW, n)));
+  const sheets: Sheet[] = [{ w, h, image: cover.key, content }];
+  for (let k = 0; k < more; k++) {
+    let part = line(1, 14, left, h - MARGIN - 20, 'Inhalt, Fortsetzung');
+    for (let i = 0; i < perSheet && onFirst + k * perSheet + i < cover.sections.length; i++) {
+      part += entry(onFirst + k * perSheet + i, h - MARGIN - 50 - i * step);
+    }
+    sheets.push({ w, h, image: null, content: part });
+  }
+  return sheets;
+}
+
 /** Je Foto eine A4-Seite mit Legende darunter; lange Legenden laufen auf Folgeseiten weiter. */
-export function writePdf(pages: PdfPage[]): Blob {
+export function writePdf(pages: PdfPage[], cover?: PdfCover): Blob {
   const parts: BlobPart[] = [];
   const offsets: number[] = [];
   let length = 0;
@@ -94,7 +163,7 @@ export function writePdf(pages: PdfPage[]): Blob {
     add('\nendstream\nendobj\n');
   };
   // Seiten zuerst planen, damit alle Objektnummern feststehen.
-  const sheets: { content: string; w: number; h: number; page: PdfPage | null }[] = [];
+  const body: Sheet[] = [];
   for (const page of pages) {
     const rows = legendRows(page.legend);
     // Mit Legende immer Hochformat: unter dem Foto ist dann Platz.
@@ -112,10 +181,11 @@ export function writePdf(pages: PdfPage[]): Blob {
     const title = (text: string) =>
       `BT /F1 12 Tf ${MARGIN} ${(h - MARGIN - 11).toFixed(2)} Td ${pdfText(text)} Tj ET\n`;
     const here = rows.splice(0, Math.floor((y - 8 - MARGIN) / ROW));
-    sheets.push({
+    body.push({
       w,
       h,
-      page,
+      image: page,
+      section: page.section,
       content:
         title(page.title) +
         `q ${iw.toFixed(2)} 0 0 ${photoHeight.toFixed(2)} ${x} ${y.toFixed(2)} cm /Im Do Q\n` +
@@ -123,12 +193,17 @@ export function writePdf(pages: PdfPage[]): Blob {
     });
     while (rows.length > 0) {
       const part = rows.splice(0, Math.floor(bodyHeight / ROW));
-      sheets.push({
-        w, h, page: null,
+      body.push({
+        w, h, image: null,
         content: title(`${page.title} – Legende, Fortsetzung`) + drawRows(part, h - MARGIN - HEADER),
       });
     }
   }
+  const sheets = cover ? [...coverSheets(cover, body), ...body] : body;
+  sheets.forEach((s, i) => {
+    if (cover && i === 0) return;
+    s.content += `\n${line(2, 9, s.w - MARGIN - 62, 15, `Seite ${i + 1} von ${sheets.length}`)}`;
+  });
   const first = (i: number) => 5 + i * 3;
 
   add('%PDF-1.4\n');
@@ -137,21 +212,21 @@ export function writePdf(pages: PdfPage[]): Blob {
   object(2, `<</Type /Pages /Count ${sheets.length} /Kids [${sheets.map((_, i) => `${first(i)} 0 R`).join(' ')}]>>`);
   object(3, '<</Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding>>');
   object(4, '<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>');
-  sheets.forEach(({ content, w, h, page }, i) => {
+  sheets.forEach(({ content, w, h, image }, i) => {
     const n = first(i);
-    const image = page ? ` /XObject <</Im ${n + 2} 0 R>>` : '';
+    const resource = image ? ` /XObject <</Im ${n + 2} 0 R>>` : '';
     object(
       n,
       `<</Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Contents ${n + 1} 0 R ` +
-        `/Resources <</Font <</F1 3 0 R /F2 4 0 R>>${image}>>>>`,
+        `/Resources <</Font <</F1 3 0 R /F2 4 0 R>>${resource}>>>>`,
     );
     object(n + 1, '', content);
-    if (page) {
+    if (image) {
       object(
         n + 2,
-        `/Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} ` +
+        `/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} ` +
           '/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode',
-        page.jpeg,
+        image.jpeg,
       );
     } else object(n + 2, 'null');
   });
