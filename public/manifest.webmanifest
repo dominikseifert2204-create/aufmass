@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Aufmaß",
-  "short_name": "Aufmaß",
-  "description": "Fotos mit Maßlinien, offline auf dem Gerät",
+  "name": "WoKabelHeft",
+  "short_name": "WoKabelHeft",
+  "description": "Leitungen und Maße auf Fotos festhalten, bevor sie verputzt werden",
   "lang": "de",
   "start_url": "./",
   "scope": "./",

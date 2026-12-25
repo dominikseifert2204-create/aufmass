@@ -1,4 +1,4 @@
-# Aufmaß
+# WoKabelHeft
 
 Web-App fürs iPad: Foto einer Wand öffnen, Maßlinien zeichnen, Maße vor Ort eintragen.
 Fotos und Maße bleiben auf dem Gerät. Dieses Repository enthält nur den App-Code.

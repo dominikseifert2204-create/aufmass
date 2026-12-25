@@ -102,7 +102,7 @@ await run('f', async ({ page, tap, drag, settle, openPhoto, out }) => {
   // Sicherung enthält alles unverändert
   await page.tap('#back'); await at('Testhaus');
   await page.tap('#backup-now'); await save('f-sicherung.zip');
-  await page.tap('#back'); await at('Aufmaß');
+  await page.tap('#back'); await at('WoKabelHeft');
   await page.tap('[aria-label="Testhaus: Löschen"]'); await page.tap('dialog .danger');
   await page.waitForFunction(() => document.querySelectorAll('#items li').length === 0);
   await page.setInputFiles('#import-input', `${out}/f-sicherung.zip`); await at('Testhaus');

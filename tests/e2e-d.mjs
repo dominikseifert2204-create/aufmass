@@ -47,7 +47,7 @@ await run('d', async ({ page, drag, settle, openPhoto, photo, out }) => {
   assert.equal(await page.isVisible('#backup-now'), true);
   await page.screenshot({ path: `${out}/d2-erinnerung.png` });
   await page.tap('#backup-now');
-  assert.match(await save('d-sicherung.zip'), /^Aufmaß-Sicherung_Testhaus_.*\.zip$/);
+  assert.match(await save('d-sicherung.zip'), /^WoKabelHeft-Sicherung_Testhaus_.*\.zip$/);
   await page.waitForSelector('#reminder', { state: 'hidden' });
   // Export-Menü des Projekts bietet beides an
   await page.tap('#export');
@@ -69,12 +69,12 @@ await run('d', async ({ page, drag, settle, openPhoto, photo, out }) => {
   await page.waitForSelector('#reminder', { state: 'visible' });
 
   // Einspielen neben dem vorhandenen, danach auch nach dem Löschen
-  await page.tap('#back'); await at('Aufmaß');
+  await page.tap('#back'); await at('WoKabelHeft');
   await page.setInputFiles('#import-input', `${out}/d-sicherung.zip`);
   await at('Testhaus (eingespielt)');
   assert.equal(await page.isVisible('#reminder'), false);
   assert.equal(await page.textContent('#items small'), '3 Fotos, 5 von 5 Maßen');
-  await page.tap('#back'); await at('Aufmaß');
+  await page.tap('#back'); await at('WoKabelHeft');
   assert.deepEqual((await titles()).sort(), ['Testhaus', 'Testhaus (eingespielt)']);
   await page.screenshot({ path: `${out}/d3-projekte.png` });
   for (const t of ['Testhaus', 'Testhaus (eingespielt)']) {
@@ -115,7 +115,7 @@ await run('d', async ({ page, drag, settle, openPhoto, photo, out }) => {
   assert.equal(shared[1][2], true);
 
   // Fremde oder beschädigte Dateien ändern nichts
-  await page.tap('#editor-back'); await at('Küche'); await page.tap('#back'); await at('Testhaus'); await page.tap('#back'); await at('Aufmaß');
+  await page.tap('#editor-back'); await at('Küche'); await page.tap('#back'); await at('Testhaus'); await page.tap('#back'); await at('WoKabelHeft');
   const zip = await readFile(`${out}/d-sicherung.zip`);
   const bad = Buffer.from(zip); bad[Math.floor(bad.length / 2)] ^= 255;
   for (const [name, buffer] of [['fremd.zip', Buffer.from('kein zip')], ['kaputt.zip', bad]]) {

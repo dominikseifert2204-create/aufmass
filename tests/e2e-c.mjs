@@ -96,11 +96,11 @@ await run('c', async ({ page, ctx, drag, settle, create, openPhoto, photo, out }
   // Zweites Projekt bleibt beim Löschen des ersten unberührt
   await back('#back', 'Testhaus');
   assert.equal(await page.textContent('#items small'), '2 Fotos, 5 von 5 Maßen');
-  await back('#back', 'Aufmaß');
+  await back('#back', 'WoKabelHeft');
   await create('Garage'); await create('Werkstatt');
   await page.setInputFiles('#library-input', photo);
   await page.waitForSelector('#editor-view', { state: 'visible' });
-  await back('#editor-back', 'Werkstatt'); await back('#back', 'Garage'); await back('#back', 'Aufmaß');
+  await back('#editor-back', 'Werkstatt'); await back('#back', 'Garage'); await back('#back', 'WoKabelHeft');
   assert.deepEqual(await titles(), ['Garage', 'Testhaus']);
   await page.screenshot({ path: `${out}/c3-projekte.png` });
   assert.deepEqual(await counts(), { projects: 2, rooms: 2, photos: 3, images: 3, thumbs: 3 });

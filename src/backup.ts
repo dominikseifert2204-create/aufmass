@@ -24,7 +24,7 @@ export interface BackupPhoto {
   thumb: string;
 }
 
-const invalid = () => new Error('Das ist keine gültige Aufmaß-Sicherung.');
+const invalid = () => new Error('Das ist keine gültige WoKabelHeft-Sicherung.');
 
 function check(ok: boolean): asserts ok {
   if (!ok) throw invalid();

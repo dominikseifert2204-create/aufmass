@@ -60,7 +60,7 @@ export class Library {
   async show(place: Exclude<Place, { view: 'photo' }>): Promise<void> {
     const turn = ++this.turn;
     const [projects, rooms, photos] = await Promise.all([db.listProjects(), db.listRooms(), db.listPhotos()]);
-    let title = 'Aufmaß';
+    let title = 'WoKabelHeft';
     let items: Item[];
     let empty: string;
     if (place.view === 'projects') {

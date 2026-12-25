@@ -114,14 +114,14 @@ export async function exportBackup(projectId: string): Promise<File> {
   };
   const json = new TextEncoder().encode(JSON.stringify(backup));
   const zip = writeZip([{ name: 'projekt.json', data: json }, ...images]);
-  return new File([zip], fileName(['Aufmaß-Sicherung', project.name], 'zip'), { type: 'application/zip' });
+  return new File([zip], fileName(['WoKabelHeft-Sicherung', project.name], 'zip'), { type: 'application/zip' });
 }
 
 /** Legt immer ein neues Projekt an; vorhandene Projekte bleiben unverändert. */
 export async function importBackup(file: Blob): Promise<string> {
   const files = await readZip(file);
   const json = files.get('projekt.json');
-  if (!json) throw new Error('Das ist keine Aufmaß-Sicherung.');
+  if (!json) throw new Error('Das ist keine WoKabelHeft-Sicherung.');
   const backup = parseBackup(new TextDecoder().decode(await json()));
 
   const names = new Set((await db.listProjects()).map((p) => p.name));
