@@ -86,8 +86,8 @@ export class Library {
     this.ui.reminder.hidden = place.view === 'projects' ? open.length === 0 : !here;
     this.ui.backupNow.hidden = !here;
     this.ui.reminderText.textContent = here
-      ? 'Dieses Projekt hat Änderungen ohne Sicherung. Safari kann lokale Daten löschen.'
-      : `${count(open.length, 'Projekt hat', 'Projekte haben')} Änderungen ohne Sicherung. Safari kann lokale Daten löschen. Projekt öffnen und sichern.`;
+      ? 'Dieses Projekt hat Änderungen ohne Sicherung. Der Browser kann lokale Daten löschen.'
+      : `${count(open.length, 'Projekt hat', 'Projekte haben')} Änderungen ohne Sicherung. Der Browser kann lokale Daten löschen. Projekt öffnen und sichern.`;
     this.ui.exportButton.hidden = place.view === 'projects' || (place.view === 'room' && items.length === 0);
     this.ui.importButton.hidden = place.view !== 'projects';
     this.place = place;

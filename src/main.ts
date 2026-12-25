@@ -158,7 +158,7 @@ async function showStorage(): Promise<void> {
   const start = `Version ${__VERSION__}. ${offline}. ${where}`;
   el('storage').textContent = start + (persisted
     ? 'Dauerhafter Speicher: zugesagt. Alles liegt nur auf diesem Gerät.'
-    : 'Dauerhafter Speicher: nicht zugesagt. Alles liegt nur auf diesem Gerät, und Safari kann es löschen.');
+    : 'Dauerhafter Speicher: nicht zugesagt. Alles liegt nur auf diesem Gerät, und der Browser kann es löschen.');
 }
 
 async function requestStorage(): Promise<void> {
