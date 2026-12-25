@@ -22,6 +22,7 @@ export class MeasurePanel {
   private readonly entry: HTMLElement;
   private readonly progress: HTMLElement;
   private readonly list: HTMLElement;
+  private readonly toggle: HTMLElement;
   private readonly unitButtons: HTMLButtonElement[];
   /** Stand, den die Messquelle zuletzt erhalten hat. */
   private shown = '';
@@ -35,6 +36,8 @@ export class MeasurePanel {
     this.entry = find(root, '#entry');
     this.progress = find(root, '#progress');
     this.list = find(root, '#measure-list');
+    this.toggle = find(root, '#toggle-list');
+    this.toggle.addEventListener('click', () => this.showList(!root.classList.contains('show-list')));
     editor.unit = loadUnit();
     this.unitButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-unit]')];
     for (const b of this.unitButtons) {
@@ -51,6 +54,7 @@ export class MeasurePanel {
   start(): void {
     if (this.open || measuresOf(this.editor.shapes).length === 0) return;
     this.shown = '';
+    this.showList(false);
     this.source.start({
       preview: (text) => {
         this.editor.preview = text;
@@ -77,6 +81,17 @@ export class MeasurePanel {
     if (this.open) this.source.flush();
   }
 
+  /** Im Querformat ist entweder die Liste oder der Ziffernblock zu sehen. */
+  private showList(on: boolean): void {
+    this.root.classList.toggle('show-list', on);
+    this.toggle.textContent = on ? 'Zurück zum Ziffernblock' : 'Liste und Reihenfolge';
+    if (on) this.scrollToActive();
+  }
+
+  private scrollToActive(): void {
+    this.list.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+  }
+
   private next(): void {
     this.source.flush();
     this.activate(nextEmpty(this.editor.shapes, this.editor.activeId));
@@ -85,7 +100,7 @@ export class MeasurePanel {
   private activate(id: string | null): void {
     this.source.flush();
     this.editor.setActive(id);
-    this.list.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+    this.scrollToActive();
   }
 
   private setUnit(unit: Unit): void {
@@ -132,7 +147,10 @@ export class MeasurePanel {
         const value = document.createElement('b');
         value.textContent = s.mm === null ? '–' : `${formatLength(s.mm, unit)} ${unit}`;
         pick.append(label, value);
-        pick.addEventListener('click', () => this.activate(s.id));
+        pick.addEventListener('click', () => {
+          this.activate(s.id);
+          this.showList(false);
+        });
         li.append(pick, this.mover(s.id, -1, i === 0), this.mover(s.id, 1, i === list.length - 1));
         return li;
       }),

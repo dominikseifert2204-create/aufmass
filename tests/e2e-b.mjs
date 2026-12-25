@@ -61,7 +61,18 @@ await run('b', async ({ page, touch, tap, drag, settle, photo, out }) => {
   assert.deepEqual((await list()).map((s) => s.split('=')[0]), ['M3', 'M1', 'M2', 'M4', 'M5']);
 
   // Querformat, Feld im Foto antippen, Zoomen ohne Auswahl
-  await page.setViewportSize({ width: 1180, height: 746 });
+  await page.setViewportSize({ width: 1180, height: 690 });
+  await settle();
+
+  // Querformat: Liste und Ziffernblock wechseln sich ab, alle 5 Maße ohne Scrollen sichtbar
+  assert.equal(await page.isVisible('#measure-list'), false);
+  await page.tap('#toggle-list');
+  assert.equal(await page.isVisible('#keypad'), false);
+  assert.ok(await page.$eval('#measure-list', (l) => l.scrollHeight <= l.clientHeight), 'Liste zu klein');
+  await page.screenshot({ path: `${out}/b3-liste.png` });
+  await page.tap('#measure-list li:nth-child(4) .pick');
+  assert.equal(await active(), 'M4');
+  assert.equal(await page.isVisible('#keypad'), true);
   await settle();
   const c = await page.locator('#canvas').boundingBox();
   await tap(c.x + c.width / 2 - 20, c.y + c.height * 0.45);
