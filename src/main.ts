@@ -145,11 +145,14 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => panel.flush());
 
 let offlineReady = false;
+/** Gibt es nur auf iPhone und iPad: true = installierte App, false = Safari-Tab. */
+const { standalone } = navigator as { standalone?: boolean };
 
 async function showStorage(): Promise<void> {
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
   const offline = offlineReady ? 'Offline bereit' : 'Noch nicht offline bereit';
-  const start = `Version ${__VERSION__}. ${offline}. `;
+  const where = standalone === undefined ? '' : standalone ? 'Installierte App. ' : 'Safari-Tab. ';
+  const start = `Version ${__VERSION__}. ${offline}. ${where}`;
   el('storage').textContent = start + (persisted
     ? 'Dauerhafter Speicher: zugesagt. Alles liegt nur auf diesem Gerät.'
     : 'Dauerhafter Speicher: nicht zugesagt. Alles liegt nur auf diesem Gerät, und Safari kann es löschen.');
@@ -436,7 +439,8 @@ editor.onChange = () => {
 };
 update();
 void guard(go(lastPlace()));
-void guard(showStorage());
+// Bei jedem Start erneut anfragen: Safari kann seine Entscheidung später ändern.
+void guard(db.listProjects().then((p) => (p.length > 0 ? requestStorage() : showStorage())));
 
 setupOffline(
   () => {
@@ -449,5 +453,4 @@ setupOffline(
   },
 );
 
-// Diese Eigenschaft gibt es nur auf iPhone und iPad; false heißt: läuft im Safari-Tab.
-el('install').hidden = (navigator as { standalone?: boolean }).standalone !== false;
+el('install').hidden = standalone !== false;

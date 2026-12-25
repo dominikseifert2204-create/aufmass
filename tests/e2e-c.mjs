@@ -43,6 +43,17 @@ await run('c', async ({ page, ctx, drag, settle, create, openPhoto, photo, out }
   assert.deepEqual(await values(again), ['101 cm', '102,5 cm', '103 cm', '104 cm', '105 cm']);
   await again.screenshot({ path: `${out}/c1-wieder-offen.png` });
 
+  // Dauerhafter Speicher wird bei jedem Start mit Projekten angefragt
+  await again.addInitScript(() => {
+    window.asked = 0;
+    const { persist } = StorageManager.prototype;
+    StorageManager.prototype.persist = function () { window.asked++; return persist.call(this); };
+  });
+  await again.reload();
+  await again.waitForFunction(() => window.asked === 1);
+  await again.waitForSelector('#editor-view', { state: 'visible' });
+  await again.tap('#measure');
+
   // Rückgängig und Drehen werden ebenfalls gespeichert
   await again.tap('#measure');
   await again.tap('#rotate');
