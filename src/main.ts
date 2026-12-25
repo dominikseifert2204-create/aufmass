@@ -1,3 +1,4 @@
+import { keepHeight } from './viewport';
 import * as db from './db';
 import { askChoice, askText, shareFile } from './dialogs';
 import { Editor, type Tool } from './editor';
@@ -143,6 +144,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') panel.flush();
 });
 window.addEventListener('pagehide', () => panel.flush());
+
+keepHeight();
 
 let offlineReady = false;
 /** Gibt es nur auf iPhone und iPad: true = installierte App, false = Safari-Tab. */

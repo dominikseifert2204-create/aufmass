@@ -13,11 +13,11 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+html, body { margin: 0; height: var(--app-height, 100%); overflow: hidden; overscroll-behavior: none; }
 body {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
   background: var(--panel);
   -webkit-user-select: none;
   user-select: none;
