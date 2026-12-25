@@ -5,15 +5,16 @@ import { extname } from 'node:path';
 import assert from 'node:assert/strict';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 /** Liefert dist/ auf einem freien Port aus, damit Tests gleichzeitig laufen können. */
-async function serve() {
+async function serve(override) {
   const dist = new URL('../dist/', import.meta.url);
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname.slice(1) || 'index.html';
     try {
-      const body = await readFile(new URL(path, dist));
+      const file = await readFile(new URL(path, dist));
+      const body = override[path]?.(file) ?? file;
       res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' }).end(body);
     } catch {
       res.writeHead(404).end();
@@ -26,7 +27,9 @@ async function serve() {
 /** Startet die gebaute App in einem iPad-großen Browser und simuliert Finger. */
 export async function run(name, test, expectedErrors = []) {
   const [photo, out] = process.argv.slice(2);
-  const server = await serve();
+  /** Tests können ausgelieferte Dateien verändern: { Pfad: (Inhalt) => neuer Inhalt } */
+  const override = {};
+  const server = await serve(override);
   const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' } });
   const errors = [];
   try {
@@ -67,7 +70,7 @@ export async function run(name, test, expectedErrors = []) {
       await page.waitForSelector('#busy', { state: 'hidden' });
       await settle();
     };
-    await test({ page, ctx, touch, tap, drag, pixel, settle, create, openPhoto, photo, out });
+    await test({ page, ctx, touch, tap, drag, pixel, settle, create, openPhoto, photo, out, server, override });
     assert.deepEqual(errors.filter((e) => !expectedErrors.some((x) => x.test(e))), []);
     console.log(`Etappe ${name}: alle Browserprüfungen bestanden`);
   } finally {

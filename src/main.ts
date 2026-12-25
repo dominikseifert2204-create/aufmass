@@ -6,6 +6,7 @@ import { KeypadSource } from './keypad';
 import { Library, type Place } from './library';
 import { MeasurePanel } from './measure-panel';
 import { COLORS } from './model';
+import { setupOffline } from './offline';
 import { decode, encode, loadPhoto, release, thumbnail } from './photo';
 
 const PLACE_KEY = 'aufmass.ort';
@@ -143,11 +144,15 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => panel.flush());
 
+let offlineReady = false;
+
 async function showStorage(): Promise<void> {
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
-  el('storage').textContent = persisted
+  const offline = offlineReady ? 'Offline bereit' : 'Noch nicht offline bereit';
+  const start = `Version ${__VERSION__}. ${offline}. `;
+  el('storage').textContent = start + (persisted
     ? 'Dauerhafter Speicher: zugesagt. Alles liegt nur auf diesem Gerät.'
-    : 'Dauerhafter Speicher: nicht zugesagt. Alles liegt nur auf diesem Gerät, und Safari kann es löschen.';
+    : 'Dauerhafter Speicher: nicht zugesagt. Alles liegt nur auf diesem Gerät, und Safari kann es löschen.');
 }
 
 async function requestStorage(): Promise<void> {
@@ -399,3 +404,17 @@ editor.onChange = () => {
 update();
 void guard(go(lastPlace()));
 void guard(showStorage());
+
+setupOffline(
+  () => {
+    offlineReady = true;
+    void guard(showStorage());
+  },
+  (apply) => {
+    el('update').hidden = false;
+    el('update-now').onclick = apply;
+  },
+);
+
+// Diese Eigenschaft gibt es nur auf iPhone und iPad; false heißt: läuft im Safari-Tab.
+el('install').hidden = (navigator as { standalone?: boolean }).standalone !== false;

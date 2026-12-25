@@ -4,13 +4,15 @@ export interface Project {
   id: string;
   name: string;
   created: number;
-  /** Letzte Änderung an Projekt, Räumen, Fotos oder Maßen. */
+  /** Letzte Änderung an Projekt und Räumen oder hinzugefügte und gelöschte Fotos. */
   changed?: number;
   /** Stand, bis zu dem eine Sicherung exportiert wurde. */
   backup?: number;
 }
 
-export const needsBackup = (p: Project) => (p.backup ?? -1) < (p.changed ?? p.created);
+/** `photos` sind die Fotos dieses Projekts. */
+export const needsBackup = (p: Project, photos: Photo[]) =>
+  (p.backup ?? -1) < Math.max(p.changed ?? p.created, ...photos.map((f) => f.changed ?? 0));
 
 export interface Room {
   id: string;
@@ -25,6 +27,8 @@ export interface Photo extends Drawing {
   roomId: string;
   name: string;
   created: number;
+  /** Letzte Änderung an der Zeichnung oder am Namen. */
+  changed?: number;
 }
 
 export interface ImageData {
@@ -158,10 +162,11 @@ export const saveRoom = (r: Room) =>
     touchProject(t, r.projectId);
   });
 
+/** Ein einziger Schreibvorgang ohne Umwege, damit auch beim sofortigen Schließen nichts fehlt. */
 export const savePhoto = (p: Photo) =>
-  run<void>(['projects', 'rooms', 'photos'], 'readwrite', (t) => {
-    t.objectStore('photos').put(p);
-    touchRoom(t, p.roomId);
+  run<void>(['photos'], 'readwrite', (t) => {
+    t.objectStore('photos').put({ ...p, changed: Date.now() } satisfies Photo);
+    t.commit();
   });
 
 /** Legt Foto, Bilddaten und Vorschau gemeinsam an: ganz oder gar nicht. */

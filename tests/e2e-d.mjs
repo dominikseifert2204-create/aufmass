@@ -60,6 +60,14 @@ await run('d', async ({ page, drag, settle, openPhoto, photo, out }) => {
   await page.tap('dialog .primary'); await dialogDone();
   await page.waitForSelector('#reminder', { state: 'visible' });
 
+  await page.tap('#backup-now'); await save('d-zweite.zip');
+  await page.waitForSelector('#reminder', { state: 'hidden' });
+  await page.tap('#items .open'); await at('Küche neu');
+  await page.tap('#items .open'); await page.waitForSelector('#editor-view', { state: 'visible' });
+  await page.tap('#rotate');
+  await page.tap('#editor-back'); await at('Küche neu'); await page.tap('#back'); await at('Testhaus');
+  await page.waitForSelector('#reminder', { state: 'visible' });
+
   // Einspielen neben dem vorhandenen, danach auch nach dem Löschen
   await page.tap('#back'); await at('Aufmaß');
   await page.setInputFiles('#import-input', `${out}/d-sicherung.zip`);

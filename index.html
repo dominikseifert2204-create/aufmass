@@ -6,6 +6,12 @@
     <meta name="theme-color" content="#14202b" />
     <meta name="referrer" content="no-referrer" />
     <title>Aufmaß</title>
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Aufmaß" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -25,7 +31,9 @@
       </div>
     </header>
     <main id="library-main">
-      <div id="reminder" hidden><span id="reminder-text"></span><button id="backup-now" type="button" class="primary">Jetzt sichern</button></div>
+      <div id="update" class="notice" hidden><span>Eine neue Version der App ist bereit.</span><button id="update-now" type="button" class="primary">Aktualisieren</button></div>
+      <div id="install" class="notice" hidden><span>Zum Installieren in Safari auf <b>Teilen</b> und dann <b>Zum Home-Bildschirm</b> tippen. Die installierte App hat einen eigenen Speicher: Projekte vorher hier sichern und dort einspielen.</span></div>
+      <div id="reminder" class="notice" hidden><span id="reminder-text"></span><button id="backup-now" type="button" class="primary">Jetzt sichern</button></div>
       <p id="empty"></p>
       <ul id="items"></ul>
     </main>

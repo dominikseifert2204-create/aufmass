@@ -21,6 +21,11 @@ interface Item {
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+function photosIn(p: db.Project, rooms: db.Room[], photos: db.Photo[]): db.Photo[] {
+  const ids = new Set(rooms.filter((r) => r.projectId === p.id).map((r) => r.id));
+  return photos.filter((f) => ids.has(f.roomId));
+}
+
 function progress(photos: db.Photo[]): string {
   const m = photos.flatMap((p) => measuresOf(p.shapes));
   return `${m.filter((s) => s.mm !== null).length} von ${m.length} Maßen`;
@@ -76,7 +81,7 @@ export class Library {
       empty = 'Noch kein Foto. Nimm eines auf oder wähle es aus der Mediathek.';
     }
     if (turn !== this.turn) return;
-    const open = projects.filter(db.needsBackup);
+    const open = projects.filter((p) => db.needsBackup(p, photosIn(p, rooms, photos)));
     const here = place.view === 'project' && open.some((p) => p.id === place.id);
     this.ui.reminder.hidden = place.view === 'projects' ? open.length === 0 : !here;
     this.ui.backupNow.hidden = !here;
@@ -113,16 +118,17 @@ export class Library {
 
   private projectItem(p: db.Project, allRooms: db.Room[], allPhotos: db.Photo[]): Item {
     const rooms = allRooms.filter((r) => r.projectId === p.id);
-    const photos = allPhotos.filter((f) => rooms.some((r) => r.id === f.roomId));
+    const photos = photosIn(p, allRooms, allPhotos);
+    const unsaved = db.needsBackup(p, photos);
     const content = `${count(rooms.length, 'Raum', 'Räume')}, ${count(photos.length, 'Foto', 'Fotos')}`;
     return {
       title: p.name,
       info: `${content}, ${progress(photos)} – ${
-        db.needsBackup(p)
+        unsaved
           ? p.backup === undefined ? 'noch nie gesichert' : 'Änderungen nicht gesichert'
           : `gesichert am ${new Date(p.backup!).toLocaleDateString('de-DE')}`
       }`,
-      warning: db.needsBackup(p),
+      warning: unsaved,
       open: () => this.go({ view: 'project', id: p.id }),
       rename: (name) => db.saveProject({ ...p, name }),
       deleteText: `Das Projekt „${p.name}“ mit ${content} und allen Maßen wird endgültig gelöscht.`,

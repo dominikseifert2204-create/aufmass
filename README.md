@@ -3,7 +3,7 @@
 Web-App fürs iPad: Foto einer Wand öffnen, Maßlinien zeichnen, Maße vor Ort eintragen.
 Fotos und Maße bleiben auf dem Gerät. Dieses Repository enthält nur den App-Code.
 
-Stand: Etappe d (Zeichnen, Messmodus, Projekte, Export und Sicherung). Offline-Betrieb und Installation fehlen noch.
+Installation auf dem iPad: Adresse in Safari öffnen, Teilen > Zum Home-Bildschirm. Danach läuft die App offline.
 
 ## Entwicklung
 
@@ -12,6 +12,6 @@ Stand: Etappe d (Zeichnen, Messmodus, Projekte, Export und Sicherung). Offline-B
     npm test         # Unit-Tests
     npm run build    # Typprüfung und fertige App in dist/
 
-Browsertest (braucht Playwright): `node tests/e2e-a.mjs <Foto> <Ausgabeordner>` (ebenso `e2e-b.mjs`, `e2e-c.mjs`, `e2e-d.mjs`)
+Browsertest (braucht Playwright): `node tests/e2e-a.mjs <Foto> <Ausgabeordner>` (ebenso `e2e-b.mjs`, `e2e-c.mjs`, `e2e-d.mjs`, `e2e-e.mjs`)
 
 Jeder Push auf `main` veröffentlicht die App über GitHub Pages.
