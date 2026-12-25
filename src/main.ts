@@ -1,5 +1,7 @@
 import { askConfirm, askText } from './dialogs';
 import { Editor, type Tool } from './editor';
+import { KeypadSource } from './keypad';
+import { MeasurePanel } from './measure-panel';
 import { COLORS } from './model';
 import { loadPhoto } from './photo';
 
@@ -10,6 +12,7 @@ function el<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 const editor = new Editor(el<HTMLCanvasElement>('canvas'));
+const panel = new MeasurePanel(el('measure-panel'), editor, new KeypadSource(el('keypad')));
 const hint = el('hint');
 let busy = false;
 
@@ -37,6 +40,7 @@ async function openFile(input: HTMLInputElement): Promise<void> {
   ) {
     return;
   }
+  panel.stop();
   busy = true;
   hint.textContent = 'Foto wird geladen …';
   let failed = false;
@@ -74,8 +78,15 @@ const colorButtons = COLORS.map((c) => {
 
 el('rotate').addEventListener('click', () => editor.rotate());
 el('fit').addEventListener('click', () => editor.fit());
-el('undo').addEventListener('click', () => editor.undo());
-el('redo').addEventListener('click', () => editor.redo());
+el('undo').addEventListener('click', () => {
+  panel.flush();
+  editor.undo();
+});
+el('redo').addEventListener('click', () => {
+  panel.flush();
+  editor.redo();
+});
+el('measure').addEventListener('click', () => (panel.open ? panel.stop() : panel.start()));
 el('delete').addEventListener('click', () => editor.deleteSelected());
 el('snap').addEventListener('click', () => {
   editor.snap = !editor.snap;
@@ -119,6 +130,11 @@ function update(): void {
   el<HTMLButtonElement>('undo').disabled = !editor.canUndo;
   el<HTMLButtonElement>('redo').disabled = !editor.canRedo;
   for (const b of toolButtons) b.setAttribute('aria-pressed', String(b.dataset.tool === editor.tool));
+  el('tools-bar').hidden = panel.open;
+  const measure = el<HTMLButtonElement>('measure');
+  measure.disabled = !editor.shapes.some((s) => s.kind === 'measure');
+  measure.setAttribute('aria-pressed', String(panel.open));
+  el('measure-label').textContent = panel.open ? 'Fertig' : 'Messen';
   const sel = editor.selected;
   const color = sel?.color ?? editor.color;
   for (const c of colorButtons) c.b.setAttribute('aria-pressed', String(c.value === color));
@@ -130,12 +146,15 @@ function update(): void {
   editText.hidden = sel?.kind !== 'note' && sel?.kind !== 'measure';
   editText.textContent = sel?.kind === 'note' ? 'Text ändern' : 'Umbenennen';
   if (busy) return;
-  hint.textContent = !has
+  hint.textContent = !has || panel.open
     ? ''
     : editor.pending
       ? 'Startpunkt gesetzt. Jetzt den Endpunkt antippen. Zoomen ist möglich.'
       : HINTS[editor.tool];
 }
 
-editor.onChange = update;
+editor.onChange = () => {
+  update();
+  panel.update();
+};
 update();

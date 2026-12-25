@@ -6,7 +6,8 @@ import {
 import { History } from './history';
 import { COLORS, nextMeasureName, type Drawing, type Point, type Shape, type ShapeKind } from './model';
 import { release, rotated } from './photo';
-import { drawSelection, drawShape, hitDistance, type Project } from './render';
+import { drawSelection, drawShape, hitDistance, type Project, type RenderStyle } from './render';
+import type { Unit } from './units';
 
 export type Tool = 'select' | ShapeKind;
 
@@ -26,6 +27,8 @@ type Gesture =
   | { type: 'draw'; id: number; start: Point; at: Point; dragging: boolean }
   | { type: 'edit'; id: number; start: Point; at: Point; orig: Shape; handle: number; moving: boolean }
   | { type: 'pan'; id: number; last: Point }
+  /** Messmodus: Tippen wählt ein Maßfeld, Ziehen verschiebt das Bild. */
+  | { type: 'pick'; id: number; start: Point }
   | { type: 'pinch'; ids: [number, number] };
 
 export class Editor {
@@ -41,6 +44,13 @@ export class Editor {
 
   onChange: () => void = () => {};
   onPlaceNote: (at: Point) => void = () => {};
+  onPickMeasure: (id: string) => void = () => {};
+
+  unit: Unit = 'cm';
+  measuring = false;
+  /** Maß, das im Messmodus gerade eingetragen wird. */
+  activeId: string | null = null;
+  private previewText = '';
 
   private readonly ctx: CanvasRenderingContext2D;
   private history = new History<Drawing>({ rotation: 0, shapes: [] });
@@ -115,7 +125,7 @@ export class Editor {
     this.imageRotation = 0;
     this.history = new History<Drawing>({ rotation: 0, shapes: [] });
     this.abort();
-    this.pending = this.selectedId = null;
+    this.pending = this.selectedId = this.activeId = null;
     this.fit();
   }
 
@@ -124,6 +134,52 @@ export class Editor {
     this.tool = tool;
     this.pending = null;
     if (tool !== 'select') this.selectedId = null;
+    this.changed();
+  }
+
+  // ---------- Messmodus ----------
+
+  setMeasuring(on: boolean): void {
+    this.abort();
+    this.measuring = on;
+    this.pending = this.selectedId = this.activeId = null;
+    this.changed();
+  }
+
+  setActive(id: string | null): void {
+    this.activeId = id;
+    const s = this.shapes.find((x) => x.id === id);
+    if (s && this.zoomed) {
+      const c = this.project({ x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 });
+      this.vp = clampViewport(
+        { ...this.vp, tx: this.vp.tx + this.view.w / 2 - c.x, ty: this.vp.ty + this.view.h / 2 - c.y },
+        this.size,
+        this.view,
+      );
+    }
+    this.changed();
+  }
+
+  set preview(text: string) {
+    this.previewText = text;
+    this.redraw();
+  }
+
+  setUnit(unit: Unit): void {
+    this.unit = unit;
+    this.changed();
+  }
+
+  setMeasure(id: string, mm: number | null): void {
+    const s = this.shapes.find((x) => x.id === id);
+    if (!s || s.mm === mm) return;
+    this.replace({ ...s, mm });
+    this.changed();
+  }
+
+  setShapes(shapes: readonly Shape[]): void {
+    if (shapes === this.shapes) return;
+    this.commitShapes(shapes);
     this.changed();
   }
 
@@ -204,6 +260,7 @@ export class Editor {
       this.vp = fitViewport(this.size, this.view);
     }
     if (!this.selected) this.selectedId = null;
+    if (!this.shapes.some((s) => s.id === this.activeId)) this.activeId = null;
     this.changed();
   }
 
@@ -262,6 +319,10 @@ export class Editor {
   }
 
   private begin(id: number, p: Point): void {
+    if (this.measuring) {
+      this.gesture = { type: 'pick', id, start: p };
+      return;
+    }
     if (this.tool !== 'select') {
       this.gesture = { type: 'draw', id, start: p, at: p, dragging: false };
       this.updateDraw(p);
@@ -314,7 +375,9 @@ export class Editor {
     if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, p);
     if (g.type === 'none' || g.type === 'blocked' || g.id !== e.pointerId) return;
 
-    if (g.type === 'pan') {
+    if (g.type === 'pick') {
+      if (dist(p, g.start) > EDIT_START * 2) this.gesture = { type: 'pan', id: g.id, last: p };
+    } else if (g.type === 'pan') {
       this.vp = clampViewport(
         { ...this.vp, tx: this.vp.tx + p.x - g.last.x, ty: this.vp.ty + p.y - g.last.y },
         this.size,
@@ -345,6 +408,10 @@ export class Editor {
     this.draft = null;
     this.gesture = { type: this.touches.size > 0 ? 'blocked' : 'none' };
 
+    if (!cancelled && g.type === 'pick' && g.id === e.pointerId) {
+      const s = this.hit(g.start, 'measure');
+      if (s) this.onPickMeasure(s.id);
+    }
     if (!cancelled && g.type === 'draw' && g.id === e.pointerId) this.finishDraw(g, draft);
     if (!cancelled && g.type === 'edit' && g.id === e.pointerId && draft) this.replace(draft);
     this.changed();
@@ -395,11 +462,12 @@ export class Editor {
     return withHandle(orig, handle, p);
   }
 
-  private hit(p: Point): Shape | null {
+  private hit(p: Point, kind?: ShapeKind): Shape | null {
     let best: Shape | null = null;
     let bestD = Infinity;
     for (const s of this.shapes) {
-      const d = hitDistance(this.ctx, s, p, this.project, this.unit, HIT_TOLERANCE);
+      if (kind && s.kind !== kind) continue;
+      const d = hitDistance(this.ctx, s, p, this.project, this.style(this.scaleUnit), HIT_TOLERANCE);
       if (d < Infinity && d <= bestD) {
         best = s;
         bestD = d;
@@ -416,7 +484,12 @@ export class Editor {
 
   private readonly project: Project = (p) => toScreen(p, this.size, this.vp);
 
-  private get unit(): number {
+  private style(u: number): RenderStyle {
+    const active = this.activeId ? { id: this.activeId, text: this.previewText } : undefined;
+    return { u, unit: this.unit, active };
+  }
+
+  private get scaleUnit(): number {
     const { w, h } = this.size;
     return Math.max(0.75, (fitScale(this.size, this.view) * Math.max(w, h)) / 1000);
   }
@@ -463,7 +536,7 @@ export class Editor {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, this.view.w, this.view.h);
     if (!this.image) return;
-    this.paintScene(this.vp, this.unit);
+    this.paintScene(this.vp, this.scaleUnit);
     this.paintLoupe();
   }
 
@@ -471,14 +544,18 @@ export class Editor {
     const ctx = this.ctx;
     const img = this.image!;
     const project: Project = (p) => toScreen(p, this.size, vp);
+    const style = this.style(u);
     ctx.drawImage(img, vp.tx, vp.ty, img.width * vp.s, img.height * vp.s);
     for (const s of this.shapes) {
-      drawShape(ctx, this.draft?.id === s.id ? this.draft : s, project, u);
+      if (s.id !== this.activeId) drawShape(ctx, this.draft?.id === s.id ? this.draft : s, project, style);
     }
-    if (this.draft?.id === 'draft') drawShape(ctx, this.draft, project, u);
+    // Das aktive Maß liegt über allen anderen Formen.
+    const active = this.shapes.find((s) => s.id === this.activeId);
+    if (active) drawShape(ctx, active, project, style);
+    if (this.draft?.id === 'draft') drawShape(ctx, this.draft, project, style);
     if (this.pending && !this.draft) this.cross(project(this.pending), 16);
     const sel = this.selected;
-    if (sel) drawSelection(ctx, this.draft?.id === sel.id ? this.draft : sel, project, u);
+    if (sel) drawSelection(ctx, this.draft?.id === sel.id ? this.draft : sel, project, style);
   }
 
   private cross(p: Point, r: number): void {
@@ -529,7 +606,7 @@ export class Editor {
     ctx.fillStyle = '#14202b';
     ctx.fill();
     ctx.clip();
-    this.paintScene({ s, tx: c.x - o.x, ty: c.y - o.y }, this.unit * 0.6);
+    this.paintScene({ s, tx: c.x - o.x, ty: c.y - o.y }, this.scaleUnit * 0.6);
     this.cross(c, R);
     ctx.restore();
     for (const [style, width] of [['#000000', 7], ['#ffffff', 4]] as const) {

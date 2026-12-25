@@ -1,36 +1,11 @@
 // Browsertest Etappe a. Aufruf: node tests/e2e-a.mjs <Foto> <Ausgabeordner>  (vorher: npm run build)
-import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-const { chromium } = createRequire(import.meta.url)('playwright');
-const [photo, out] = process.argv.slice(2);
-const server = spawn('node', ['node_modules/vite/bin/vite.js', 'preview', '--port', '4179', '--strictPort'], { stdio: 'pipe' });
-await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('4179') && r()));
-const browser = await chromium.launch();
-const errors = [];
-try {
-  const ctx = await browser.newContext({ viewport: { width: 820, height: 1106 }, hasTouch: true, deviceScaleFactor: 2 });
-  const page = await ctx.newPage();
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.goto('http://localhost:4179/');
-  const cdp = await ctx.newCDPSession(page);
-  const touch = (type, ...pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
-  const tap = async (x, y) => { await touch('touchStart', [x, y]); await touch('touchEnd'); };
-  const drag = async (a, b, shot) => {
-    await touch('touchStart', a);
-    for (let i = 1; i <= 8; i++) await touch('touchMove', [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]);
-    if (shot) await page.screenshot({ path: `${out}/${shot}.png` });
-    await touch('touchEnd');
-  };
+import { run } from './e2e-helper.mjs';
+
+await run('a', async ({ page, touch, tap, drag, pixel, settle, photo, out }) => {
   const hint = () => page.textContent('#hint');
   const pressed = (sel) => page.getAttribute(sel, 'aria-pressed');
   const undoOff = () => page.isDisabled('#undo');
-  const pixel = (x, y) => page.evaluate(([x, y]) => {
-    const c = document.querySelector('#canvas'); const r = c.getBoundingClientRect(); const k = c.width / r.width;
-    return [...c.getContext('2d').getImageData((x - r.left) * k, (y - r.top) * k, 1, 1).data].slice(0, 3);
-  }, [x, y]);
-  const settle = () => page.waitForTimeout(60);
 
   await page.screenshot({ path: `${out}/0-start.png` });
   await page.setInputFiles('#library-input', photo);
@@ -139,9 +114,4 @@ try {
   await page.screenshot({ path: `${out}/7-quer.png` });
   const small = await page.$$eval('button', (bs) => bs.map((b) => [b.id || b.textContent, b.getBoundingClientRect()]).filter(([, r]) => r.width && (r.width < 48 || r.height < 48)).map(([n]) => n));
   assert.deepEqual(small, []);
-  assert.deepEqual(errors, []);
-  console.log('Etappe a: alle Browserprüfungen bestanden');
-} finally {
-  await browser.close();
-  server.kill();
-}
+});

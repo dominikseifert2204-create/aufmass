@@ -1,5 +1,6 @@
 import { dist, distToSegment, handlesOf } from './geometry';
 import type { Point, Shape } from './model';
+import { formatLength, type Unit } from './units';
 
 /** Rechnet einen Bildpunkt (0..1) in Zielkoordinaten um. */
 export type Project = (p: Point) => Point;
@@ -13,13 +14,29 @@ const TICK = 13;
 const FONT = 26;
 const FONT_FAMILY = '-apple-system, "Segoe UI", Roboto, sans-serif';
 
+export interface RenderStyle {
+  u: number;
+  unit: Unit;
+  /** Feld, das gerade gemessen wird, mit der laufenden Eingabe. */
+  active?: { id: string; text: string } | undefined;
+}
+
+interface Row {
+  text: string;
+  size: number;
+  color: string;
+}
+
 interface Box {
   cx: number;
   cy: number;
   w: number;
   h: number;
-  lines: string[];
+  rows: Row[];
 }
+
+const NAME_FONT = 17;
+const LINE = 1.25;
 
 export function contrastOf(hex: string): string {
   const n = parseInt(hex.slice(1), 16);
@@ -27,18 +44,42 @@ export function contrastOf(hex: string): string {
   return lum > 140 ? '#000000' : '#ffffff';
 }
 
-function setFont(ctx: CanvasRenderingContext2D, u: number): void {
-  ctx.font = `600 ${FONT * u}px ${FONT_FAMILY}`;
+function setFont(ctx: CanvasRenderingContext2D, px: number): void {
+  ctx.font = `600 ${px}px ${FONT_FAMILY}`;
 }
 
-function labelBox(ctx: CanvasRenderingContext2D, s: Shape, a: Point, b: Point, u: number): Box {
-  setFont(ctx, u);
-  const lines = s.text.split('\n');
-  const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
-  const h = (lines.length * FONT * 1.25 + 10) * u;
+function rowsOf(s: Shape, style: RenderStyle): Row[] {
+  if (s.kind === 'note') {
+    const color = contrastOf(s.color);
+    return s.text.split('\n').map((text) => ({ text, size: FONT, color }));
+  }
+  const active = style.active?.id === s.id;
+  const value = active
+    ? `${style.active!.text || '…'} ${style.unit}`
+    : s.mm === null
+      ? null
+      : `${formatLength(s.mm, style.unit)} ${style.unit}`;
+  // Leeres Maßfeld: nur die Bezeichnung, bewusst grau.
+  if (value === null) return [{ text: s.text, size: FONT, color: '#767676' }];
+  return [
+    { text: s.text, size: NAME_FONT, color: active ? '#000000' : '#555555' },
+    { text: value, size: FONT, color: '#000000' },
+  ];
+}
+
+function labelBox(ctx: CanvasRenderingContext2D, s: Shape, a: Point, b: Point, style: RenderStyle): Box {
+  const { u } = style;
+  const rows = rowsOf(s, style);
+  let textW = 0;
+  let h = 10 * u;
+  for (const r of rows) {
+    setFont(ctx, r.size * u);
+    textW = Math.max(textW, ctx.measureText(r.text).width);
+    h += r.size * LINE * u;
+  }
   if (s.kind === 'note') {
     const w = textW + 20 * u;
-    return { cx: a.x + w / 2, cy: a.y + h / 2, w, h, lines };
+    return { cx: a.x + w / 2, cy: a.y + h / 2, w, h, rows };
   }
   const w = Math.max(textW + 20 * u, 74 * u);
   let cx = (a.x + b.x) / 2;
@@ -54,7 +95,7 @@ function labelBox(ctx: CanvasRenderingContext2D, s: Shape, a: Point, b: Point, u
       else cx += w / 2 + (TICK + 6) * u + (dx * len) / 2;
     }
   }
-  return { cx, cy, w, h, lines };
+  return { cx, cy, w, h, rows };
 }
 
 function strokePath(ctx: CanvasRenderingContext2D, color: string, u: number, path: () => void) {
@@ -72,32 +113,37 @@ function strokePath(ctx: CanvasRenderingContext2D, color: string, u: number, pat
   }
 }
 
-function drawBox(ctx: CanvasRenderingContext2D, s: Shape, box: Box, u: number): void {
+function drawBox(ctx: CanvasRenderingContext2D, s: Shape, box: Box, style: RenderStyle): void {
+  const { u } = style;
+  const active = style.active?.id === s.id;
   const note = s.kind === 'note';
   ctx.beginPath();
   ctx.roundRect(box.cx - box.w / 2, box.cy - box.h / 2, box.w, box.h, 6 * u);
-  ctx.fillStyle = note ? s.color : '#ffffff';
+  ctx.fillStyle = note ? s.color : active ? '#ffd400' : '#ffffff';
   ctx.fill();
-  ctx.lineWidth = 3 * u;
-  ctx.strokeStyle = note ? contrastOf(s.color) : s.color === '#ffffff' ? '#000000' : s.color;
+  ctx.lineWidth = (active ? 5 : 3) * u;
+  ctx.strokeStyle = active ? '#000000' : note ? contrastOf(s.color) : s.color === '#ffffff' ? '#000000' : s.color;
   ctx.stroke();
-  setFont(ctx, u);
   ctx.textBaseline = 'middle';
   ctx.textAlign = note ? 'left' : 'center';
-  // Bezeichnung eines noch leeren Maßfelds bewusst grau.
-  ctx.fillStyle = note ? contrastOf(s.color) : '#767676';
   const x = note ? box.cx - box.w / 2 + 10 * u : box.cx;
-  const lineH = FONT * 1.25 * u;
-  const top = box.cy - ((box.lines.length - 1) * lineH) / 2;
-  box.lines.forEach((l, i) => ctx.fillText(l, x, top + i * lineH));
+  let y = box.cy - box.h / 2 + 5 * u;
+  for (const r of box.rows) {
+    const lineH = r.size * LINE * u;
+    setFont(ctx, r.size * u);
+    ctx.fillStyle = r.color;
+    ctx.fillText(r.text, x, y + lineH / 2);
+    y += lineH;
+  }
 }
 
 export function drawShape(
   ctx: CanvasRenderingContext2D,
   s: Shape,
   project: Project,
-  u: number,
+  style: RenderStyle,
 ): void {
+  const { u } = style;
   const a = project(s.a);
   const b = project(s.b);
   const len = dist(a, b);
@@ -106,6 +152,18 @@ export function drawShape(
 
   if (s.kind === 'measure') {
     const t = TICK * u;
+    if (style.active?.id === s.id) {
+      // Breiter gelber Schein hebt die aktive Linie hervor.
+      ctx.lineCap = 'round';
+      for (const [color, width] of [['#000000', 20], ['#ffd400', 15]] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width * u;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
     strokePath(ctx, s.color, u, () => {
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
@@ -127,7 +185,7 @@ export function drawShape(
     strokePath(ctx, s.color, u, () => ctx.rect(a.x, a.y, b.x - a.x, b.y - a.y));
   }
   if (s.kind === 'note' || (s.kind === 'measure' && s.text)) {
-    drawBox(ctx, s, labelBox(ctx, s, a, b, u), u);
+    drawBox(ctx, s, labelBox(ctx, s, a, b, style), style);
   }
 }
 
@@ -135,11 +193,11 @@ export function drawSelection(
   ctx: CanvasRenderingContext2D,
   s: Shape,
   project: Project,
-  u: number,
+  style: RenderStyle,
 ): void {
   if (s.kind === 'note') {
     const a = project(s.a);
-    const box = labelBox(ctx, s, a, a, u);
+    const box = labelBox(ctx, s, a, a, style);
     ctx.setLineDash([8, 6]);
     for (const [style, width] of [['#000000', 5], ['#ffffff', 2.5]] as const) {
       ctx.strokeStyle = style;
@@ -168,7 +226,7 @@ export function hitDistance(
   s: Shape,
   p: Point,
   project: Project,
-  u: number,
+  style: RenderStyle,
   tolerance: number,
 ): number {
   const a = project(s.a);
@@ -192,7 +250,7 @@ export function hitDistance(
     d = distToSegment(p, a, b);
   }
   if (s.kind === 'note' || s.kind === 'measure') {
-    const box = labelBox(ctx, s, a, b, u);
+    const box = labelBox(ctx, s, a, b, style);
     const ox = Math.max(0, Math.abs(p.x - box.cx) - box.w / 2);
     const oy = Math.max(0, Math.abs(p.y - box.cy) - box.h / 2);
     d = Math.min(d, Math.hypot(ox, oy));
