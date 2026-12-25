@@ -3,10 +3,13 @@ import {
   pointsOf, snapCorner, snapPoint, toImage, toScreen, translate, withHandle, withPoints, zoomAt,
   type Size, type Viewport,
 } from './geometry';
+import { carries, join, magnet, moveConnected, straighten } from './connect';
 import { History } from './history';
 import { COLORS, nextName, type Drawing, type Point, type Shape, type ShapeKind, type SymbolKind } from './model';
 import { release, rotated } from './photo';
-import { drawSelection, drawShape, hitDistance, renderPicture, type Project, type RenderStyle } from './render';
+import {
+  drawSelection, drawShape, drawShapes, hitDistance, layered, renderPicture, SYMBOL_RADIUS, type Project, type RenderStyle,
+} from './render';
 import type { Unit } from './units';
 
 export type Tool = 'select' | ShapeKind;
@@ -66,6 +69,10 @@ export class Editor {
   private vp: Viewport = { s: 1, tx: 0, ty: 0 };
   private gesture: Gesture = { type: 'none' };
   private draft: Shape | null = null;
+  /** Alle Formen während des Verschiebens, einschließlich mitgeführter Leitungen. */
+  private live: readonly Shape[] | null = null;
+  /** Verbindungsziel, an dem der Punkt gerade eingerastet ist. */
+  private target: Point | null = null;
   private touches = new Map<number, Point>();
   private ignored = new Set<number>();
   private penId: number | null = null;
@@ -278,7 +285,10 @@ export class Editor {
 
   private add(kind: ShapeKind, a: Point, b: Point, text: string, extra: Partial<Shape> = {}): string {
     const id = crypto.randomUUID();
-    this.commitShapes([...this.shapes, { id, kind, color: this.color, a, b, text, mm: null, ...extra }]);
+    const shape: Shape = { id, kind, color: this.color, a, b, text, mm: null, ...extra };
+    let shapes: readonly Shape[] = [...this.shapes, shape];
+    if (kind === 'cable' || kind === 'symbol') shapes = join(join(shapes, a, id), b, id);
+    this.commitShapes(shapes);
     this.changed();
     return id;
   }
@@ -322,8 +332,12 @@ export class Editor {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
+  private clearDraft(): void {
+    this.draft = this.live = this.target = null;
+  }
+
   private abort(): void {
-    this.draft = null;
+    this.clearDraft();
     this.gesture = { type: this.touches.size > 0 || this.penId !== null ? 'blocked' : 'none' };
   }
 
@@ -340,7 +354,7 @@ export class Editor {
       // Aufliegender Handballen: bisherige Berührungen verwerfen.
       for (const id of this.touches.keys()) this.ignored.add(id);
       this.touches.clear();
-      this.draft = null;
+      this.clearDraft();
       this.penId = e.pointerId;
       this.begin(e.pointerId, p);
       this.changed();
@@ -353,7 +367,7 @@ export class Editor {
     }
     this.touches.set(e.pointerId, p);
     if (this.touches.size === 2) {
-      this.draft = null;
+      this.clearDraft();
       const [a, b] = [...this.touches.keys()];
       this.gesture = { type: 'pinch', ids: [a!, b!] };
     } else if (e.pointerType === 'touch' && !this.fingerDraws) {
@@ -437,7 +451,11 @@ export class Editor {
     } else {
       g.at = p;
       if (dist(p, g.start) > EDIT_START) g.moving = true;
-      if (g.moving) this.draft = this.edited(g.orig, g.handle, g.start, p);
+      if (g.moving) {
+        const next = this.edited(g.orig, g.handle, g.start, p);
+        this.live = moveConnected(this.shapes, g.orig, next, g.handle);
+        this.draft = this.live.find((s) => s.id === next.id) ?? next;
+      }
     }
     this.redraw();
   }
@@ -450,8 +468,8 @@ export class Editor {
     this.touches.delete(e.pointerId);
 
     const g = this.gesture;
-    const draft = this.draft;
-    this.draft = null;
+    const { draft, live } = this;
+    this.clearDraft();
     this.gesture = { type: this.touches.size > 0 ? 'blocked' : 'none' };
 
     if (!cancelled && g.type === 'pick' && g.id === e.pointerId) {
@@ -459,28 +477,56 @@ export class Editor {
       if (s) this.onPickMeasure(s.id);
     }
     if (!cancelled && g.type === 'draw' && g.id === e.pointerId) this.finishDraw(g, draft);
-    if (!cancelled && g.type === 'edit' && g.id === e.pointerId && draft) this.replace(draft);
+    if (!cancelled && g.type === 'edit' && g.id === e.pointerId) {
+      if (draft && live) {
+        const at = draft.kind === 'symbol' ? draft.a : draft.kind === 'cable' ? pointsOf(draft)[g.handle] : undefined;
+        this.commitShapes(at ? join(live, at, draft.id) : live);
+      } else if (g.handle >= 0) {
+        // Griff nur angetippt: ein Symbol darunter soll trotzdem auswählbar sein.
+        this.selectedId = this.hit(g.start, 'symbol')?.id ?? this.selectedId;
+      }
+    }
     this.changed();
   }
 
   // ---------- Zeichnen und Ändern ----------
 
+  /** Verbindungsziel nahe am Finger, nur bei eingeschaltetem Einrasten. */
+  private findTarget(p: Point, kind: ShapeKind, skip: (s: Shape) => boolean, aligned?: Point, from?: Point): Point | null {
+    if (!this.snap || (kind !== 'cable' && kind !== 'symbol')) return null;
+    const at = this.imagePoint(p);
+    return magnet(this.shapes, at, aligned ?? at, {
+      img: this.size,
+      scale: this.vp.s,
+      reach: { symbol: SYMBOL_RADIUS * this.scaleUnit + 10, point: 24, line: 18 },
+      symbols: kind === 'cable',
+      skip,
+      from,
+    });
+  }
+
   private updateDraw(p: Point): void {
     const g = this.gesture;
-    if (g.type !== 'draw' || this.tool === 'select' || this.tool === 'note' || this.tool === 'symbol') return;
-    const { route } = this;
-    const a = route?.b ?? this.pending ?? (g.dragging ? this.imagePoint(g.start) : null);
+    if (g.type !== 'draw' || this.tool === 'select' || this.tool === 'note') return;
+    const { route, tool } = this;
+    const none = () => false;
+    const start = () => this.findTarget(g.start, tool, none) ?? this.imagePoint(g.start);
+    const a = tool === 'symbol' ? null : (route?.b ?? this.pending ?? (g.dragging ? start() : null));
     if (!a) {
+      this.target = this.findTarget(p, tool, none);
       this.draft = null;
       return;
     }
     let b = this.imagePoint(p);
     if ((this.tool === 'measure' || this.tool === 'cable') && this.snap) b = snapPoint(a, b, this.size);
+    this.target = this.findTarget(p, tool, (s) => s.id === route?.id, b, a);
+    b = this.target ?? b;
     if (route) {
-      this.draft = withPoints(route, [...pointsOf(route), b]);
+      const points = [...pointsOf(route), b];
+      this.draft = withPoints(route, this.target ? straighten(points, this.shapes, route.id, this.size) : points);
       return;
     }
-    this.draft = { id: 'draft', kind: this.tool, color: this.color, a, b, text: '', mm: null };
+    this.draft = { id: 'draft', kind: tool, color: this.color, a, b, text: '', mm: null };
   }
 
   private finishDraw(g: Extract<Gesture, { type: 'draw' }>, draft: Shape | null): void {
@@ -490,19 +536,19 @@ export class Editor {
       return;
     }
     if (this.tool === 'symbol') {
-      const p = this.imagePoint(g.at);
+      const p = this.findTarget(g.at, 'symbol', () => false) ?? this.imagePoint(g.at);
       this.add('symbol', p, p, '', { symbol: this.symbol });
       return;
     }
     if (!draft) {
-      this.pending = this.imagePoint(g.at);
+      this.pending = this.findTarget(g.at, this.tool, () => false) ?? this.imagePoint(g.at);
       return;
     }
     const [from, to] = pointsOf(draft).slice(-2);
     if (dist(this.project(from!), this.project(to!)) < MIN_LENGTH) return;
     this.pending = null;
     if (this.route) {
-      this.replace(draft);
+      this.commitShapes(join(this.shapes.map((s) => (s.id === draft.id ? draft : s)), draft.b, draft.id));
     } else if (draft.kind === 'cable') {
       const points = [draft.a, draft.b];
       this.routeId = this.add('cable', draft.a, draft.b, nextName(this.shapes, 'cable'), { points, info: '' });
@@ -516,7 +562,16 @@ export class Editor {
     const t = toImage(to, this.size, this.vp);
     const dx = t.x - f.x;
     const dy = t.y - f.y;
-    if (handle < 0) return translate(orig, dx, dy);
+    // Mitgeführte Leitungen sind kein Ziel, sonst bliebe die Form an ihnen hängen.
+    const old = handle < 0 ? orig.a : handlesOf(orig)[handle]!;
+    const carried = carries(this.shapes, orig, handle);
+    const skip = (s: Shape) =>
+      s.id === orig.id || (carried && s.kind === 'cable' && pointsOf(s).some((q) => q.x === old.x && q.y === old.y));
+    if (handle < 0) {
+      const next = translate(orig, dx, dy);
+      this.target = orig.kind === 'symbol' ? this.findTarget(toScreen(next.a, this.size, this.vp), 'symbol', skip) : null;
+      return this.target ? { ...next, a: this.target, b: this.target } : next;
+    }
     const h = handlesOf(orig)[handle]!;
     let p = clampPoint({ x: h.x + dx, y: h.y + dy });
     if (orig.kind === 'measure' && this.snap) {
@@ -525,7 +580,10 @@ export class Editor {
     if (orig.kind === 'cable' && this.snap) {
       const pts = pointsOf(orig);
       const near = [pts[handle - 1], pts[handle + 1]].filter((q) => q !== undefined);
+      const finger = toScreen(p, this.size, this.vp);
       p = snapCorner(p, near, this.size);
+      this.target = this.findTarget(finger, 'cable', skip, p);
+      p = this.target ?? p;
     }
     return withHandle(orig, handle, p);
   }
@@ -533,7 +591,7 @@ export class Editor {
   private hit(p: Point, kind?: ShapeKind): Shape | null {
     let best: Shape | null = null;
     let bestD = Infinity;
-    for (const s of this.shapes) {
+    for (const s of layered(this.shapes)) {
       if (kind && s.kind !== kind) continue;
       const d = hitDistance(this.ctx, s, p, this.project, this.style(this.scaleUnit), HIT_TOLERANCE);
       if (d < Infinity && d <= bestD) {
@@ -614,16 +672,26 @@ export class Editor {
     const project: Project = (p) => toScreen(p, this.size, vp);
     const style = this.style(u);
     ctx.drawImage(img, vp.tx, vp.ty, img.width * vp.s, img.height * vp.s);
-    for (const s of this.shapes) {
-      if (s.id !== this.activeId) drawShape(ctx, this.draft?.id === s.id ? this.draft : s, project, style);
-    }
+    const shapes = (this.live ?? this.shapes).filter((s) => s.id !== this.activeId);
+    const { draft } = this;
+    const fresh = draft?.id === 'draft';
+    drawShapes(ctx, fresh ? [...shapes, draft] : shapes.map((s) => (s.id === draft?.id ? draft : s)), project, style);
     // Das aktive Maß liegt über allen anderen Formen.
     const active = this.shapes.find((s) => s.id === this.activeId);
     if (active) drawShape(ctx, active, project, style);
-    if (this.draft?.id === 'draft') drawShape(ctx, this.draft, project, style);
     if (this.pending && !this.draft) this.cross(project(this.pending), 16);
     const sel = this.selected;
     if (sel) drawSelection(ctx, this.draft?.id === sel.id ? this.draft : sel, project, style);
+    if (this.target) {
+      const p = project(this.target);
+      for (const [color, width] of [['#000000', 9], ['#ffd400', 5]] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, SYMBOL_RADIUS * u + 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
   }
 
   private cross(p: Point, r: number): void {
@@ -645,7 +713,7 @@ export class Editor {
   private loupeTarget(): { point: Point; finger: Point } | null {
     const g = this.gesture;
     if (g.type === 'draw' && this.tool !== 'note') {
-      return { point: this.draft?.b ?? this.imagePoint(g.at), finger: g.at };
+      return { point: this.draft?.b ?? this.target ?? this.imagePoint(g.at), finger: g.at };
     }
     if (g.type === 'edit' && g.orig.kind === 'symbol' && g.moving) {
       return { point: (this.draft ?? g.orig).a, finger: g.at };

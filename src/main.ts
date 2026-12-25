@@ -313,7 +313,7 @@ const HINTS: Record<Tool, string> = {
   arrow: 'Pfeil ziehen. Die Spitze ist dort, wo du loslässt.',
   rect: 'Rechteck von Ecke zu Ecke ziehen.',
   note: 'Stelle für die Notiz antippen.',
-  cable: 'Anfang der Leitung antippen, dann jeden Knick und das Ende.',
+  cable: 'Anfang antippen, dann jeden Knick und das Ende. Dosen und Leitungen verbinden sich beim Antippen.',
   symbol: 'Symbol unten wählen und die Stelle antippen.',
 };
 

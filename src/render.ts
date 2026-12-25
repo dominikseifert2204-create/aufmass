@@ -1,3 +1,4 @@
+import { jointsOf } from './connect';
 import { dist, distToSegment, handlesOf, pointsOf } from './geometry';
 import type { Point, Shape, SymbolKind } from './model';
 import { formatLength, type Unit } from './units';
@@ -36,7 +37,7 @@ interface Box {
 }
 
 const CABLE = 7;
-const SYMBOL_RADIUS = 21;
+export const SYMBOL_RADIUS = 21;
 const NAME_FONT = 17;
 const LINE = 1.25;
 
@@ -137,14 +138,16 @@ function freeLabelBox(ctx: CanvasRenderingContext2D, s: Shape, a: Point, b: Poin
   let cx = (a.x + b.x) / 2;
   let cy = (a.y + b.y) / 2;
   const len = dist(a, b);
+  // Am Ende einer Leitung sitzt oft ein Symbol, das ihre Beschriftung nicht verdecken soll.
+  const end = s.kind === 'cable' ? SYMBOL_RADIUS : TICK;
   if (len > 0) {
     // Kurze Linien würden vom Maßfeld verdeckt: dann das Feld daneben setzen.
     const dx = Math.abs(b.x - a.x) / len;
     const dy = Math.abs(b.y - a.y) / len;
     const covered = Math.min(dx > 0 ? w / dx : Infinity, dy > 0 ? h / dy : Infinity);
-    if (len < covered + 2 * TICK * u) {
-      if (dx >= dy) cy -= h / 2 + (TICK + 6) * u + (dy * len) / 2;
-      else cx += w / 2 + (TICK + 6) * u + (dx * len) / 2;
+    if (len < covered + 2 * end * u) {
+      if (dx >= dy) cy -= h / 2 + (end + 6) * u + (dy * len) / 2;
+      else cx += w / 2 + (end + 6) * u + (dx * len) / 2;
     }
   }
   return { cx, cy, w, h, rows };
@@ -301,6 +304,34 @@ export function drawShape(
   }
 }
 
+/** Reihenfolge von hinten nach vorne: Leitungen, alles Übrige, Symbole. */
+export function layered(shapes: readonly Shape[]): Shape[] {
+  const layer = (s: Shape) => (s.kind === 'cable' ? 0 : s.kind === 'symbol' ? 2 : 1);
+  return [...shapes].sort((a, b) => layer(a) - layer(b));
+}
+
+export function drawShapes(
+  ctx: CanvasRenderingContext2D,
+  shapes: readonly Shape[],
+  project: Project,
+  style: RenderStyle,
+): void {
+  const sorted = layered(shapes);
+  const cables = sorted.filter((s) => s.kind === 'cable');
+  for (const s of cables) drawShape(ctx, s, project, style);
+  // Ein Punkt unterscheidet verbundene Leitungen von sich nur kreuzenden.
+  for (const j of jointsOf(shapes)) {
+    const p = project(j.p);
+    for (const [color, r] of [[contrastOf(j.color), 10], [j.color, 8]] as const) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * style.u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  for (const s of sorted.slice(cables.length)) drawShape(ctx, s, project, style);
+}
+
 export function drawSelection(
   ctx: CanvasRenderingContext2D,
   s: Shape,
@@ -392,8 +423,6 @@ export function renderPicture(
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(image, 0, 0, c.width, c.height);
   const style: RenderStyle = { u: Math.max(c.width, c.height) / 1000, unit };
-  for (const s of shapes) {
-    drawShape(ctx, s, (p) => ({ x: p.x * c.width, y: p.y * c.height }), style);
-  }
+  drawShapes(ctx, shapes, (p) => ({ x: p.x * c.width, y: p.y * c.height }), style);
   return c;
 }
