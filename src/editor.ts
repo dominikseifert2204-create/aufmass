@@ -6,7 +6,7 @@ import {
 import { History } from './history';
 import { COLORS, nextMeasureName, type Drawing, type Point, type Shape, type ShapeKind } from './model';
 import { release, rotated } from './photo';
-import { drawSelection, drawShape, hitDistance, type Project, type RenderStyle } from './render';
+import { drawSelection, drawShape, hitDistance, renderPicture, type Project, type RenderStyle } from './render';
 import type { Unit } from './units';
 
 export type Tool = 'select' | ShapeKind;
@@ -137,23 +137,9 @@ export class Editor {
     this.changed();
   }
 
-  /** Foto mit allen Formen als neues Bild, längste Kante höchstens `edge` Pixel. */
-  renderPicture(edge: number): HTMLCanvasElement | null {
-    if (!this.image) return null;
-    const { w, h } = this.size;
-    const k = Math.min(1, edge / Math.max(w, h));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(w * k));
-    c.height = Math.max(1, Math.round(h * k));
-    const ctx = c.getContext('2d');
-    if (!ctx) return null;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.image, 0, 0, c.width, c.height);
-    const style: RenderStyle = { u: Math.max(c.width, c.height) / 1000, unit: this.unit };
-    for (const s of this.shapes) {
-      drawShape(ctx, s, (p) => ({ x: p.x * c.width, y: p.y * c.height }), style);
-    }
-    return c;
+  /** Verkleinertes Foto mit allen Formen für die Übersicht. */
+  preview480(): HTMLCanvasElement | null {
+    return this.image && renderPicture(this.image, this.shapes, this.unit, 480);
   }
 
   setTool(tool: Tool): void {

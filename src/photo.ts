@@ -43,11 +43,11 @@ export async function loadPhoto(file: Blob): Promise<HTMLCanvasElement> {
 /** Gespeichertes, bereits verkleinertes Foto. */
 export const decode = loadPhoto;
 
-export function encode(canvas: HTMLCanvasElement): Promise<Blob> {
+export function encode(canvas: HTMLCanvasElement, type: 'image/jpeg' | 'image/png' = 'image/jpeg'): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error('Foto konnte nicht umgewandelt werden.'))),
-      'image/jpeg',
+      type,
       0.9,
     );
   });

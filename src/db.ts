@@ -4,7 +4,13 @@ export interface Project {
   id: string;
   name: string;
   created: number;
+  /** Letzte Änderung an Projekt, Räumen, Fotos oder Maßen. */
+  changed?: number;
+  /** Stand, bis zu dem eine Sicherung exportiert wurde. */
+  backup?: number;
 }
+
+export const needsBackup = (p: Project) => (p.backup ?? -1) < (p.changed ?? p.created);
 
 export interface Room {
   id: string;
@@ -112,14 +118,56 @@ export const getRoom = (id: string) => get<Room>('rooms', id);
 export const getPhoto = (id: string) => get<Photo>('photos', id);
 export const getImage = (id: string) => get<ImageData>('images', id);
 export const getThumb = async (id: string) => (await get<Thumb>('thumbs', id))?.url;
-export const saveProject = (p: Project) => put('projects', p);
-export const saveRoom = (r: Room) => put('rooms', r);
-export const savePhoto = (p: Photo) => put('photos', p);
 export const saveThumb = (id: string, url: string) => put('thumbs', { id, url } satisfies Thumb);
+
+/** Merkt am Projekt vor, dass die letzte Sicherung veraltet ist. */
+function touchProject(t: IDBTransaction, id: string): void {
+  const store = t.objectStore('projects');
+  const req = store.get(id) as IDBRequest<Project | undefined>;
+  req.onsuccess = () => {
+    if (req.result) store.put({ ...req.result, changed: Date.now() });
+  };
+}
+
+function touchRoom(t: IDBTransaction, id: string, then?: () => void): void {
+  const req = t.objectStore('rooms').get(id) as IDBRequest<Room | undefined>;
+  req.onsuccess = () => {
+    if (req.result) touchProject(t, req.result.projectId);
+    then?.();
+  };
+}
+
+export const saveProject = (p: Project) => put('projects', { ...p, changed: Date.now() });
+
+/** Eingespielte Projekte entsprechen ihrer Sicherungsdatei und gelten als gesichert. */
+export const addImportedProject = (p: Project) => put('projects', { ...p, changed: p.created, backup: p.created });
+
+/** `at` ist der Beginn des Exports: spätere Änderungen gelten als nicht gesichert. */
+export const markBackup = (id: string, at: number) =>
+  run<void>(['projects'], 'readwrite', (t) => {
+    const store = t.objectStore('projects');
+    const req = store.get(id) as IDBRequest<Project | undefined>;
+    req.onsuccess = () => {
+      if (req.result) store.put({ ...req.result, backup: at });
+    };
+  });
+
+export const saveRoom = (r: Room) =>
+  run<void>(['projects', 'rooms'], 'readwrite', (t) => {
+    t.objectStore('rooms').put(r);
+    touchProject(t, r.projectId);
+  });
+
+export const savePhoto = (p: Photo) =>
+  run<void>(['projects', 'rooms', 'photos'], 'readwrite', (t) => {
+    t.objectStore('photos').put(p);
+    touchRoom(t, p.roomId);
+  });
 
 /** Legt Foto, Bilddaten und Vorschau gemeinsam an: ganz oder gar nicht. */
 export function addPhoto(photo: Photo, image: ImageData, thumb: string): Promise<void> {
-  return run<void>(['photos', 'images', 'thumbs'], 'readwrite', (t) => {
+  return run<void>(['projects', 'rooms', 'photos', 'images', 'thumbs'], 'readwrite', (t) => {
+    touchRoom(t, photo.roomId);
     t.objectStore('photos').put(photo);
     t.objectStore('images').put(image);
     t.objectStore('thumbs').put({ id: photo.id, url: thumb } satisfies Thumb);
@@ -136,11 +184,16 @@ function dropRoom(t: IDBTransaction, id: string): void {
   req.onsuccess = () => req.result.forEach((k) => dropPhoto(t, String(k)));
 }
 
-export const deletePhoto = (id: string) =>
-  run<void>(['photos', 'images', 'thumbs'], 'readwrite', (t) => dropPhoto(t, id));
+export const deletePhoto = (p: Photo) =>
+  run<void>(['projects', 'rooms', 'photos', 'images', 'thumbs'], 'readwrite', (t) => {
+    touchRoom(t, p.roomId);
+    dropPhoto(t, p.id);
+  });
 
 export const deleteRoom = (id: string) =>
-  run<void>(['rooms', 'photos', 'images', 'thumbs'], 'readwrite', (t) => dropRoom(t, id));
+  run<void>(['projects', 'rooms', 'photos', 'images', 'thumbs'], 'readwrite', (t) =>
+    touchRoom(t, id, () => dropRoom(t, id)),
+  );
 
 export const deleteProject = (id: string) =>
   run<void>(['projects', 'rooms', 'photos', 'images', 'thumbs'], 'readwrite', (t) => {

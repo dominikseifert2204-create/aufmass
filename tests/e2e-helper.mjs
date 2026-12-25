@@ -27,7 +27,7 @@ async function serve() {
 export async function run(name, test, expectedErrors = []) {
   const [photo, out] = process.argv.slice(2);
   const server = await serve();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' } });
   const errors = [];
   try {
     const ctx = await browser.newContext({ viewport: { width: 820, height: 1106 }, hasTouch: true, deviceScaleFactor: 2 });

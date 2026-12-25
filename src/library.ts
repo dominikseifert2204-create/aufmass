@@ -11,6 +11,7 @@ export type Place =
 interface Item {
   title: string;
   info: string;
+  warning?: boolean;
   thumb?: string | undefined;
   open: () => void;
   rename: (name: string) => Promise<void>;
@@ -37,6 +38,11 @@ export class Library {
       back: HTMLElement;
       add: HTMLButtonElement;
       photoButtons: HTMLElement;
+      exportButton: HTMLElement;
+      importButton: HTMLElement;
+      reminder: HTMLElement;
+      reminderText: HTMLElement;
+      backupNow: HTMLElement;
       items: HTMLElement;
       empty: HTMLElement;
     },
@@ -70,6 +76,15 @@ export class Library {
       empty = 'Noch kein Foto. Nimm eines auf oder wähle es aus der Mediathek.';
     }
     if (turn !== this.turn) return;
+    const open = projects.filter(db.needsBackup);
+    const here = place.view === 'project' && open.some((p) => p.id === place.id);
+    this.ui.reminder.hidden = place.view === 'projects' ? open.length === 0 : !here;
+    this.ui.backupNow.hidden = !here;
+    this.ui.reminderText.textContent = here
+      ? 'Dieses Projekt hat Änderungen ohne Sicherung. Safari kann lokale Daten löschen.'
+      : `${count(open.length, 'Projekt hat', 'Projekte haben')} Änderungen ohne Sicherung. Safari kann lokale Daten löschen. Projekt öffnen und sichern.`;
+    this.ui.exportButton.hidden = place.view === 'projects' || (place.view === 'room' && items.length === 0);
+    this.ui.importButton.hidden = place.view !== 'projects';
     this.place = place;
     this.ui.title.textContent = title;
     this.ui.back.hidden = place.view === 'projects';
@@ -102,7 +117,12 @@ export class Library {
     const content = `${count(rooms.length, 'Raum', 'Räume')}, ${count(photos.length, 'Foto', 'Fotos')}`;
     return {
       title: p.name,
-      info: `${content}, ${progress(photos)}`,
+      info: `${content}, ${progress(photos)} – ${
+        db.needsBackup(p)
+          ? p.backup === undefined ? 'noch nie gesichert' : 'Änderungen nicht gesichert'
+          : `gesichert am ${new Date(p.backup!).toLocaleDateString('de-DE')}`
+      }`,
+      warning: db.needsBackup(p),
       open: () => this.go({ view: 'project', id: p.id }),
       rename: (name) => db.saveProject({ ...p, name }),
       deleteText: `Das Projekt „${p.name}“ mit ${content} und allen Maßen wird endgültig gelöscht.`,
@@ -131,7 +151,7 @@ export class Library {
       open: () => this.go({ view: 'photo', id: p.id }),
       rename: (name) => db.savePhoto({ ...p, name }),
       deleteText: `„${p.name}“ mit allen Maßen wird endgültig gelöscht.`,
-      remove: () => db.deletePhoto(p.id),
+      remove: () => db.deletePhoto(p),
     };
   }
 
@@ -151,6 +171,7 @@ export class Library {
     title.textContent = item.title;
     const info = document.createElement('small');
     info.textContent = item.info;
+    if (item.warning) info.className = 'warn';
     text.append(title, info);
     open.append(text);
     open.addEventListener('click', item.open);

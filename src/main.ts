@@ -1,6 +1,7 @@
 import * as db from './db';
-import { askText } from './dialogs';
+import { askChoice, askText, shareFile } from './dialogs';
 import { Editor, type Tool } from './editor';
+import { exportBackup, exportCsv, exportPdf, exportPng, importBackup } from './export';
 import { KeypadSource } from './keypad';
 import { Library, type Place } from './library';
 import { MeasurePanel } from './measure-panel';
@@ -54,6 +55,11 @@ const library = new Library(
     back: el('back'),
     add: el<HTMLButtonElement>('add'),
     photoButtons: el('photo-buttons'),
+    exportButton: el('export'),
+    importButton: el('import'),
+    reminder: el('reminder'),
+    reminderText: el('reminder-text'),
+    backupNow: el('backup-now'),
     items: el('items'),
     empty: el('empty'),
   },
@@ -92,7 +98,7 @@ async function closePhoto(): Promise<void> {
   if (!current) return;
   panel.stop();
   const { id } = current;
-  const picture = editor.renderPicture(480);
+  const picture = editor.preview480();
   current = null;
   editor.close();
   if (!picture) return;
@@ -192,21 +198,104 @@ async function addPhotos(files: File[], roomId: string): Promise<void> {
   }
 }
 
-let adding = false;
+/** Zeigt während einer längeren Arbeit einen Hinweis und verhindert Doppeltippen. */
+let working = false;
+async function busy<T>(text: string, work: () => Promise<T>): Promise<T | undefined> {
+  if (working) return undefined;
+  working = true;
+  el('busy').textContent = text;
+  el('busy').hidden = false;
+  let result: T | undefined;
+  await guard(work().then((r) => (result = r)));
+  el('busy').hidden = true;
+  working = false;
+  return result;
+}
+
 for (const name of ['camera', 'library']) {
   const input = el<HTMLInputElement>(`${name}-input`);
   el(name).addEventListener('click', () => input.click());
   input.addEventListener('change', async () => {
     const files = [...(input.files ?? [])];
-    if (files.length === 0 || place.view !== 'room' || adding) return;
-    adding = true;
-    el('busy').hidden = false;
-    await guard(addPhotos(files, place.id));
+    if (files.length === 0 || place.view !== 'room') return;
+    const { id } = place;
+    await busy('Foto wird geladen …', () => addPhotos(files, id));
     input.value = '';
-    el('busy').hidden = true;
-    adding = false;
   });
 }
+
+// ---------- Export und Sicherung ----------
+
+async function backup(projectId: string): Promise<void> {
+  const started = Date.now();
+  const file = await busy('Sicherung wird erstellt …', () => exportBackup(projectId));
+  if (!file || !(await shareFile(file))) return;
+  await db.markBackup(projectId, started);
+  if (place.view === 'project') await library.show(place);
+}
+
+async function exportHere(): Promise<void> {
+  const { unit } = editor;
+  const csv = { value: 'csv' as const, label: 'Maßliste (CSV)', info: `Für Excel, Maße in ${unit}` };
+  let file: File | undefined;
+  if (place.view === 'project') {
+    const { id } = place;
+    const choice = await askChoice('Projekt exportieren', [
+      { value: 'backup' as const, label: 'Sicherung', info: 'Ganzes Projekt als eine Datei, kann wieder eingespielt werden' },
+      csv,
+    ]);
+    if (choice === 'backup') return backup(id);
+    if (choice === 'csv') file = await busy('Maßliste wird erstellt …', () => exportCsv(id, null, unit));
+  } else if (place.view === 'room') {
+    const { id } = place;
+    const choice = await askChoice('Raum exportieren', [
+      { value: 'pdf' as const, label: 'Alle Fotos als PDF', info: 'Eine A4-Seite je Foto, mit allen Maßen' },
+      csv,
+    ]);
+    if (choice === 'pdf') file = await busy('PDF wird erstellt …', () => exportPdf(id, unit));
+    if (choice === 'csv') {
+      file = await busy('Maßliste wird erstellt …', async () => {
+        const room = await db.getRoom(id);
+        if (!room) throw new Error('Raum nicht gefunden');
+        return exportCsv(room.projectId, id, unit);
+      });
+    }
+  }
+  if (file) await shareFile(file);
+}
+
+el('export').addEventListener('click', () => void guard(exportHere()));
+el('backup-now').addEventListener('click', () => {
+  if (place.view === 'project') void guard(backup(place.id));
+});
+
+el('share').addEventListener('click', async () => {
+  panel.flush();
+  const photo = current;
+  if (!photo) return;
+  const file = await busy('Bild wird erstellt …', () => exportPng(photo, editor.unit));
+  if (file) await shareFile(file);
+});
+
+const importInput = el<HTMLInputElement>('import-input');
+el('import').addEventListener('click', () => importInput.click());
+importInput.addEventListener('change', async () => {
+  const file = importInput.files?.[0];
+  if (!file) return;
+  await busy('Sicherung wird eingespielt …', async () => {
+    try {
+      const id = await importBackup(file);
+      void requestStorage();
+      await go({ view: 'project', id });
+    } catch (e) {
+      if (e instanceof DOMException) throw e;
+      console.error(e);
+      el('error-text').textContent = `Nicht eingespielt. ${e instanceof Error ? e.message : ''}`;
+      el('error').hidden = false;
+    }
+  });
+  importInput.value = '';
+});
 
 // ---------- Editor ----------
 

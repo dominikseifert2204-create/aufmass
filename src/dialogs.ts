@@ -74,3 +74,69 @@ export function askText(title: string, value: string, multiline: boolean): Promi
     return field;
   }, null);
 }
+
+export function askChoice<T extends string>(
+  title: string,
+  options: { value: T; label: string; info: string }[],
+): Promise<T | null> {
+  return open<T | null>((form, done) => {
+    const box = document.createElement('div');
+    box.className = 'choices';
+    for (const o of options) {
+      const b = button('', '', () => done(o.value));
+      const label = document.createElement('b');
+      label.textContent = o.label;
+      const info = document.createElement('small');
+      info.textContent = o.info;
+      b.append(label, info);
+      box.append(b);
+    }
+    const cancel = button('Abbrechen', '', () => done(null));
+    form.append(heading(title), box, row(cancel));
+    return cancel;
+  }, null);
+}
+
+function download(file: File): void {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
+/**
+ * Übergibt eine fertige Datei an das Teilen-Menü. Safari öffnet es nur direkt nach
+ * einem Fingertipp, deshalb dieser Zwischenschritt nach dem Erstellen der Datei.
+ * Ergebnis: true, wenn die Datei weitergegeben wurde.
+ */
+export function shareFile(file: File): Promise<boolean> {
+  return open<boolean>((form, done) => {
+    const size = document.createElement('p');
+    const mb = (file.size / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+    size.textContent = `${file.name} (${mb} MB)`;
+    size.className = 'file';
+    const canShare = navigator.canShare?.({ files: [file] }) ?? false;
+    const save = button('Herunterladen', canShare ? '' : 'primary', () => {
+      download(file);
+      done(true);
+    });
+    save.hidden = canShare;
+    const share = button('Teilen …', 'primary', () => {
+      navigator.share({ files: [file] }).then(
+        () => done(true),
+        (e: unknown) => {
+          // Abgebrochen: Dialog bleibt offen, damit man es erneut versuchen kann.
+          if (e instanceof DOMException && e.name === 'AbortError') return;
+          console.error(e);
+          size.textContent = `${file.name} – Teilen hat nicht funktioniert. Versuche es mit „Herunterladen“.`;
+          save.hidden = false;
+        },
+      );
+    });
+    share.hidden = !canShare;
+    const main = canShare ? share : save;
+    form.append(heading('Datei ist fertig'), size, row(button('Schließen', '', () => done(false)), save, share));
+    return main;
+  }, false);
+}

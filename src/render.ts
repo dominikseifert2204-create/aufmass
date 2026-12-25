@@ -257,3 +257,25 @@ export function hitDistance(
   }
   return d <= tolerance ? d : Infinity;
 }
+
+/** Foto mit allen Formen als neues Bild, längste Kante höchstens `edge` Pixel. */
+export function renderPicture(
+  image: HTMLCanvasElement,
+  shapes: readonly Shape[],
+  unit: Unit,
+  edge: number,
+): HTMLCanvasElement {
+  const k = Math.min(1, edge / Math.max(image.width, image.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(image.width * k));
+  c.height = Math.max(1, Math.round(image.height * k));
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('Zeichenfläche nicht verfügbar.');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, c.width, c.height);
+  const style: RenderStyle = { u: Math.max(c.width, c.height) / 1000, unit };
+  for (const s of shapes) {
+    drawShape(ctx, s, (p) => ({ x: p.x * c.width, y: p.y * c.height }), style);
+  }
+  return c;
+}
