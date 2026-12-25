@@ -4,19 +4,34 @@ export interface Point {
   y: number;
 }
 
-export type ShapeKind = 'measure' | 'arrow' | 'rect' | 'note';
+export type ShapeKind = 'measure' | 'arrow' | 'rect' | 'note' | 'cable' | 'symbol';
+
+export const SYMBOLS = [
+  { value: 'socket', name: 'Steckdose' },
+  { value: 'switch', name: 'Schalter' },
+  { value: 'junction', name: 'Abzweigdose' },
+  { value: 'light', name: 'Lichtauslass' },
+] as const;
+
+export type SymbolKind = (typeof SYMBOLS)[number]['value'];
 
 export interface Shape {
   id: string;
   kind: ShapeKind;
   color: string;
   a: Point;
-  /** Bei Notizen gleich a. */
+  /** Bei Notizen und Symbolen gleich a, bei Leitungen der letzte Punkt. */
   b: Point;
-  /** Bezeichnung einer Maßlinie (M1, M2 ...) oder Text einer Notiz. */
+  /** Bezeichnung (M1, L1 ...), Text einer Notiz oder Beschriftung eines Symbols. */
   text: string;
   /** Maß in Millimetern, null = noch leer. */
   mm: number | null;
+  /** Nur Leitung: alle Punkte einschließlich a und b. */
+  points?: Point[];
+  /** Nur Leitung: Beschriftung, z. B. Kabeltyp und Ziel. */
+  info?: string;
+  /** Nur Symbol. */
+  symbol?: SymbolKind;
 }
 
 /** Alles, was Rückgängig/Wiederholen umfasst. */
@@ -35,11 +50,14 @@ export const COLORS = [
   { name: 'Schwarz', value: '#000000' },
 ] as const;
 
-export function nextMeasureName(shapes: readonly Shape[]): string {
+/** Nächste freie Nummer: M1, M2 ... für Maße, L1, L2 ... für Leitungen. */
+export function nextName(shapes: readonly Shape[], kind: 'measure' | 'cable'): string {
+  const prefix = kind === 'measure' ? 'M' : 'L';
   let max = 0;
   for (const s of shapes) {
-    const m = s.kind === 'measure' ? /^M(\d+)$/.exec(s.text) : null;
-    if (m) max = Math.max(max, Number(m[1]));
+    if (s.kind !== kind || !s.text.startsWith(prefix)) continue;
+    const digits = s.text.slice(1);
+    if (/^\d+$/.test(digits)) max = Math.max(max, Number(digits));
   }
-  return `M${max + 1}`;
+  return `${prefix}${max + 1}`;
 }

@@ -1,9 +1,10 @@
-import type { Point, Shape } from './model';
+import { SYMBOLS, type Point, type Shape } from './model';
 
 /** Inhalt von projekt.json in einer Sicherung. */
 export interface Backup {
   format: 'aufmass';
-  version: 1;
+  /** 2: mit Leitungen und Symbolen. Version 1 wird weiterhin gelesen. */
+  version: 2;
   project: { name: string; created: number };
   rooms: {
     name: string;
@@ -56,13 +57,24 @@ function point(v: unknown): Point {
   return { x: num(p.x, 0, 1), y: num(p.y, 0, 1) };
 }
 
-const KINDS = ['measure', 'arrow', 'rect', 'note'] as const;
+const KINDS = ['measure', 'arrow', 'rect', 'note', 'cable', 'symbol'] as const;
 
 function shape(v: unknown): Shape {
   const s = fields(v);
   const kind = KINDS.find((k) => k === s.kind);
   const color = text(s.color, 7);
   check(kind !== undefined && /^#[0-9a-f]{6}$/i.test(color));
+  const extra: Partial<Shape> = {};
+  if (kind === 'cable') {
+    extra.points = list(s.points).map(point);
+    check(extra.points.length >= 2);
+    extra.info = text(s.info ?? '', 1000);
+  }
+  if (kind === 'symbol') {
+    const symbol = SYMBOLS.find((x) => x.value === s.symbol)?.value;
+    check(symbol !== undefined);
+    extra.symbol = symbol;
+  }
   return {
     id: text(s.id, 64),
     kind,
@@ -71,6 +83,7 @@ function shape(v: unknown): Shape {
     b: point(s.b),
     text: text(s.text, 1000),
     mm: s.mm === null ? null : num(s.mm, 0, 1e10),
+    ...extra,
   };
 }
 
@@ -86,13 +99,13 @@ export function parseBackup(json: string): Backup {
   }
   const b = fields(raw);
   check(b.format === 'aufmass');
-  if (b.version !== 1) {
+  if (b.version !== 1 && b.version !== 2) {
     throw new Error('Diese Sicherung stammt aus einer neueren Version der App. Lade die App neu und versuche es noch einmal.');
   }
   const project = fields(b.project);
   return {
     format: 'aufmass',
-    version: 1,
+    version: 2,
     project: { name: text(project.name, 200), created: time(project.created) },
     rooms: list(b.rooms).map((r) => {
       const room = fields(r);

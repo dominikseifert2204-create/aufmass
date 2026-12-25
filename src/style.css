@@ -237,3 +237,7 @@ dialog input, dialog textarea {
 .choices b { font-size: 19px; }
 .choices small { font-size: 15px; font-weight: 400; }
 .file { overflow-wrap: anywhere; }
+
+/* Zusatzleiste für Leitung und Symbol */
+#subbar { justify-content: center; border-bottom: 1px solid var(--button); }
+#route-done { font-size: 17px; padding: 4px 24px; }

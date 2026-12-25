@@ -1,10 +1,10 @@
 import {
   clampPoint, clampViewport, dist, fitScale, fitViewport, handlesOf, rotateShape,
-  snapPoint, toImage, toScreen, translate, withHandle, zoomAt,
+  pointsOf, snapCorner, snapPoint, toImage, toScreen, translate, withHandle, withPoints, zoomAt,
   type Size, type Viewport,
 } from './geometry';
 import { History } from './history';
-import { COLORS, nextMeasureName, type Drawing, type Point, type Shape, type ShapeKind } from './model';
+import { COLORS, nextName, type Drawing, type Point, type Shape, type ShapeKind, type SymbolKind } from './model';
 import { release, rotated } from './photo';
 import { drawSelection, drawShape, hitDistance, renderPicture, type Project, type RenderStyle } from './render';
 import type { Unit } from './units';
@@ -41,6 +41,9 @@ export class Editor {
   selectedId: string | null = null;
   /** Einzeln gesetzter Startpunkt, dessen Endpunkt noch fehlt. */
   pending: Point | null = null;
+  symbol: SymbolKind = 'socket';
+  /** Leitung, die gerade Punkt für Punkt verlängert wird. */
+  private routeId: string | null = null;
 
   onChange: () => void = () => {};
   /** Nach jeder Änderung an der Zeichnung, auch durch Rückgängig. */
@@ -104,6 +107,9 @@ export class Editor {
   get selected(): Shape | null {
     return this.shapes.find((s) => s.id === this.selectedId) ?? null;
   }
+  get route(): Shape | null {
+    return this.shapes.find((s) => s.id === this.routeId) ?? null;
+  }
   get canUndo(): boolean {
     return this.pending !== null || this.history.canUndo;
   }
@@ -131,6 +137,7 @@ export class Editor {
     this.photo = this.image = null;
     this.imageRotation = 0;
     this.measuring = false;
+    this.routeId = null;
     this.history = new History<Drawing>({ rotation: 0, shapes: [] });
     this.abort();
     this.pending = this.selectedId = this.activeId = null;
@@ -145,7 +152,7 @@ export class Editor {
   setTool(tool: Tool): void {
     this.abort();
     this.tool = tool;
-    this.pending = null;
+    this.pending = this.routeId = null;
     if (tool !== 'select') this.selectedId = null;
     this.changed();
   }
@@ -155,6 +162,7 @@ export class Editor {
   setMeasuring(on: boolean): void {
     this.abort();
     this.measuring = on;
+    this.routeId = null;
     this.pending = this.selectedId = this.activeId = null;
     this.changed();
   }
@@ -198,7 +206,7 @@ export class Editor {
 
   setColor(color: string): void {
     this.color = color;
-    const s = this.selected;
+    const s = this.selected ?? this.route;
     if (s && s.color !== color) this.replace({ ...s, color });
     this.changed();
   }
@@ -210,8 +218,14 @@ export class Editor {
 
   undo(): void {
     this.abort();
+    const { route } = this;
     if (this.pending) this.pending = null;
     else if (this.history.undo()) this.save();
+    // Zweiter Punkt der Leitung zurückgenommen: der erste bleibt gesetzt.
+    if (route && !this.route) {
+      this.pending = route.a;
+      this.routeId = null;
+    }
     this.syncImage();
   }
 
@@ -224,7 +238,7 @@ export class Editor {
 
   rotate(): void {
     this.abort();
-    this.pending = null;
+    this.pending = this.routeId = null;
     const d = this.history.present;
     this.history.commit({ rotation: (d.rotation + 1) % 4, shapes: d.shapes.map(rotateShape) });
     this.save();
@@ -240,20 +254,33 @@ export class Editor {
     this.changed();
   }
 
-  setSelectedText(text: string): void {
-    const s = this.selected;
-    if (s && s.text !== text) this.replace({ ...s, text });
+  /** Ändert Text oder Beschriftung einer Form. */
+  label(id: string, change: { text: string } | { info: string }): void {
+    const s = this.shapes.find((x) => x.id === id);
+    if (!s) return;
+    const next = { ...s, ...change };
+    if (next.text !== s.text || (next.info ?? '') !== (s.info ?? '')) this.replace(next);
     this.changed();
+  }
+
+  /** Beendet die laufende Leitung und gibt sie zurück. */
+  finishRoute(): Shape | null {
+    const { route } = this;
+    this.abort();
+    this.pending = this.routeId = null;
+    this.changed();
+    return route;
   }
 
   addNote(at: Point, text: string): void {
     this.add('note', at, at, text);
   }
 
-  private add(kind: ShapeKind, a: Point, b: Point, text: string): void {
-    const shape: Shape = { id: crypto.randomUUID(), kind, color: this.color, a, b, text, mm: null };
-    this.commitShapes([...this.shapes, shape]);
+  private add(kind: ShapeKind, a: Point, b: Point, text: string, extra: Partial<Shape> = {}): string {
+    const id = crypto.randomUUID();
+    this.commitShapes([...this.shapes, { id, kind, color: this.color, a, b, text, mm: null, ...extra }]);
     this.changed();
+    return id;
   }
 
   private replace(shape: Shape): void {
@@ -440,14 +467,19 @@ export class Editor {
 
   private updateDraw(p: Point): void {
     const g = this.gesture;
-    if (g.type !== 'draw' || this.tool === 'select' || this.tool === 'note') return;
-    const a = this.pending ?? (g.dragging ? this.imagePoint(g.start) : null);
+    if (g.type !== 'draw' || this.tool === 'select' || this.tool === 'note' || this.tool === 'symbol') return;
+    const { route } = this;
+    const a = route?.b ?? this.pending ?? (g.dragging ? this.imagePoint(g.start) : null);
     if (!a) {
       this.draft = null;
       return;
     }
     let b = this.imagePoint(p);
-    if (this.tool === 'measure' && this.snap) b = snapPoint(a, b, this.size);
+    if ((this.tool === 'measure' || this.tool === 'cable') && this.snap) b = snapPoint(a, b, this.size);
+    if (route) {
+      this.draft = withPoints(route, [...pointsOf(route), b]);
+      return;
+    }
     this.draft = { id: 'draft', kind: this.tool, color: this.color, a, b, text: '', mm: null };
   }
 
@@ -457,14 +489,26 @@ export class Editor {
       this.onPlaceNote(this.imagePoint(g.at));
       return;
     }
+    if (this.tool === 'symbol') {
+      const p = this.imagePoint(g.at);
+      this.add('symbol', p, p, '', { symbol: this.symbol });
+      return;
+    }
     if (!draft) {
       this.pending = this.imagePoint(g.at);
       return;
     }
-    if (dist(this.project(draft.a), this.project(draft.b)) < MIN_LENGTH) return;
+    const [from, to] = pointsOf(draft).slice(-2);
+    if (dist(this.project(from!), this.project(to!)) < MIN_LENGTH) return;
     this.pending = null;
-    const name = draft.kind === 'measure' ? nextMeasureName(this.shapes) : '';
-    this.add(draft.kind, draft.a, draft.b, name);
+    if (this.route) {
+      this.replace(draft);
+    } else if (draft.kind === 'cable') {
+      const points = [draft.a, draft.b];
+      this.routeId = this.add('cable', draft.a, draft.b, nextName(this.shapes, 'cable'), { points, info: '' });
+    } else {
+      this.add(draft.kind, draft.a, draft.b, draft.kind === 'measure' ? nextName(this.shapes, 'measure') : '');
+    }
   }
 
   private edited(orig: Shape, handle: number, from: Point, to: Point): Shape {
@@ -477,6 +521,11 @@ export class Editor {
     let p = clampPoint({ x: h.x + dx, y: h.y + dy });
     if (orig.kind === 'measure' && this.snap) {
       p = snapPoint(handle === 0 ? orig.b : orig.a, p, this.size);
+    }
+    if (orig.kind === 'cable' && this.snap) {
+      const pts = pointsOf(orig);
+      const near = [pts[handle - 1], pts[handle + 1]].filter((q) => q !== undefined);
+      p = snapCorner(p, near, this.size);
     }
     return withHandle(orig, handle, p);
   }
@@ -597,6 +646,9 @@ export class Editor {
     const g = this.gesture;
     if (g.type === 'draw' && this.tool !== 'note') {
       return { point: this.draft?.b ?? this.imagePoint(g.at), finger: g.at };
+    }
+    if (g.type === 'edit' && g.orig.kind === 'symbol' && g.moving) {
+      return { point: (this.draft ?? g.orig).a, finger: g.at };
     }
     if (g.type === 'edit' && g.handle >= 0) {
       return { point: handlesOf(this.draft ?? g.orig)[g.handle]!, finger: g.at };

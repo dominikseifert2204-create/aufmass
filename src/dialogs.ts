@@ -51,16 +51,22 @@ export function askConfirm(title: string, text: string, okLabel: string): Promis
   }, false);
 }
 
-export function askText(title: string, value: string, multiline: boolean): Promise<string | null> {
+/** null = abgebrochen oder leer; mit allowEmpty kommt eine leere Eingabe als '' zurück. */
+export function askText(
+  title: string,
+  value: string,
+  multiline: boolean,
+  allowEmpty = false,
+): Promise<string | null> {
   return open<string | null>((form, done) => {
     const field = document.createElement(multiline ? 'textarea' : 'input');
     field.value = value;
-    field.maxLength = multiline ? 300 : 40;
+    field.maxLength = multiline ? 300 : 80;
     field.setAttribute('aria-label', title);
     if (field instanceof HTMLTextAreaElement) field.rows = 3;
     const submit = () => {
       const t = field.value.trim();
-      done(t === '' ? null : t);
+      done(t === '' && !allowEmpty ? null : t);
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();

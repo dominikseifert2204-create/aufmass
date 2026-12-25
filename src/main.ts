@@ -5,7 +5,7 @@ import { exportBackup, exportCsv, exportPdf, exportPng, importBackup } from './e
 import { KeypadSource } from './keypad';
 import { Library, type Place } from './library';
 import { MeasurePanel } from './measure-panel';
-import { COLORS } from './model';
+import { COLORS, type Shape, type SymbolKind } from './model';
 import { setupOffline } from './offline';
 import { decode, encode, loadPhoto, release, thumbnail } from './photo';
 
@@ -310,6 +310,8 @@ const HINTS: Record<Tool, string> = {
   arrow: 'Pfeil ziehen. Die Spitze ist dort, wo du loslässt.',
   rect: 'Rechteck von Ecke zu Ecke ziehen.',
   note: 'Stelle für die Notiz antippen.',
+  cable: 'Anfang der Leitung antippen, dann jeden Knick und das Ende.',
+  symbol: 'Symbol unten wählen und die Stelle antippen.',
 };
 
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>('#tools button')];
@@ -348,11 +350,33 @@ el('finger').addEventListener('click', () => {
 
 el('edit-text').addEventListener('click', async () => {
   const s = editor.selected;
-  if (!s) return;
-  const note = s.kind === 'note';
-  const text = await askText(note ? 'Notiz' : 'Bezeichnung der Maßlinie', s.text, note);
-  if (text !== null) editor.setSelectedText(text);
+  if (s) await editLabel(s);
 });
+
+async function editLabel(s: Shape): Promise<void> {
+  if (s.kind === 'cable') {
+    const info = await askText(`Leitung ${s.text}: Kabeltyp, Stromkreis, Ziel`, s.info ?? '', false, true);
+    if (info !== null) editor.label(s.id, { info });
+    return;
+  }
+  const title =
+    s.kind === 'note' ? 'Notiz' : s.kind === 'symbol' ? 'Beschriftung des Symbols' : 'Bezeichnung der Maßlinie';
+  const text = await askText(title, s.text, s.kind === 'note', s.kind === 'symbol');
+  if (text !== null) editor.label(s.id, { text });
+}
+
+el('route-done').addEventListener('click', () => {
+  const route = editor.finishRoute();
+  if (route) void editLabel(route);
+});
+
+const symbolButtons = [...document.querySelectorAll<HTMLButtonElement>('#symbols button')];
+for (const b of symbolButtons) {
+  b.addEventListener('click', () => {
+    editor.symbol = b.dataset.symbol as SymbolKind;
+    update();
+  });
+}
 
 editor.onPlaceNote = async (at) => {
   const text = await askText('Notiz', '', true);
@@ -376,24 +400,33 @@ function update(): void {
   el<HTMLButtonElement>('redo').disabled = !editor.canRedo;
   for (const b of toolButtons) b.setAttribute('aria-pressed', String(b.dataset.tool === editor.tool));
   el('tools-bar').hidden = panel.open;
+  const cable = editor.tool === 'cable';
+  el('subbar').hidden = panel.open || !(cable || editor.tool === 'symbol');
+  el('route-bar').hidden = !cable;
+  el('symbols').hidden = cable;
+  el<HTMLButtonElement>('route-done').disabled = !editor.route;
+  for (const b of symbolButtons) b.setAttribute('aria-pressed', String(b.dataset.symbol === editor.symbol));
   const measure = el<HTMLButtonElement>('measure');
   measure.disabled = !editor.shapes.some((s) => s.kind === 'measure');
   measure.setAttribute('aria-pressed', String(panel.open));
   el('measure-label').textContent = panel.open ? 'Fertig' : 'Messen';
   const sel = editor.selected;
-  const color = sel?.color ?? editor.color;
+  const color = sel?.color ?? editor.route?.color ?? editor.color;
   for (const c of colorButtons) c.b.setAttribute('aria-pressed', String(c.value === color));
   el('snap').setAttribute('aria-pressed', String(editor.snap));
   el('finger').hidden = !editor.penSeen;
   el('finger').setAttribute('aria-pressed', String(editor.fingerDraws));
   el('selection').hidden = !sel;
   const editText = el('edit-text');
-  editText.hidden = sel?.kind !== 'note' && sel?.kind !== 'measure';
-  editText.textContent = sel?.kind === 'note' ? 'Text ändern' : 'Umbenennen';
+  editText.hidden = sel?.kind === 'arrow' || sel?.kind === 'rect';
+  editText.textContent =
+    sel?.kind === 'note' ? 'Text ändern' : sel?.kind === 'measure' ? 'Umbenennen' : 'Beschriften';
   hint.textContent = panel.open
     ? ''
+    : editor.route
+      ? 'Nächsten Knick oder das Ende antippen, dann „Leitung fertig“.'
     : editor.pending
-      ? 'Startpunkt gesetzt. Jetzt den Endpunkt antippen. Zoomen ist möglich.'
+      ? 'Startpunkt gesetzt. Jetzt den nächsten Punkt antippen. Zoomen ist möglich.'
       : HINTS[editor.tool];
 }
 

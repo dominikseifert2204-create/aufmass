@@ -3,7 +3,7 @@ import {
   clampViewport, fitViewport, rotateShape, snapPoint, toImage, toScreen, translate, withHandle, zoomAt,
 } from '../src/geometry';
 import { History } from '../src/history';
-import { nextMeasureName, type Shape } from '../src/model';
+import { nextName, type Shape } from '../src/model';
 import { scaledSize } from '../src/photo';
 
 const img = { w: 3000, h: 2000 };
@@ -61,8 +61,8 @@ describe('Formen', () => {
     expect(withHandle(r, 3, { x: 0.7, y: 0.05 })).toMatchObject({ a: { x: 0.1, y: 0.05 }, b: { x: 0.7, y: 0.5 } });
   });
   it('werden fortlaufend benannt', () => {
-    expect(nextMeasureName([])).toBe('M1');
-    expect(nextMeasureName([shape({ text: 'M4' }), shape({ text: 'Fenster' })])).toBe('M5');
+    expect(nextName([], 'measure')).toBe('M1');
+    expect(nextName([shape({ text: 'M4' }), shape({ text: 'Fenster' })], 'measure')).toBe('M5');
   });
 });
 

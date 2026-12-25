@@ -1,6 +1,7 @@
 import { parseBackup, type Backup } from './backup';
 import { writeCsv } from './csv';
 import * as db from './db';
+import { legendOf } from './legend';
 import { writePdf, type PdfPage } from './pdf';
 import { decode, encode, release, rotated } from './photo';
 import { renderPicture } from './render';
@@ -61,6 +62,7 @@ export async function exportPdf(roomId: string, unit: Unit): Promise<File> {
       jpeg: new Uint8Array(await blob.arrayBuffer()),
       width: canvas.width,
       height: canvas.height,
+      legend: legendOf(photo.shapes, unit),
     });
     release(canvas);
   }
@@ -106,7 +108,7 @@ export async function exportBackup(projectId: string): Promise<File> {
   }
   const backup: Backup = {
     format: 'aufmass',
-    version: 1,
+    version: 2,
     project: { name: project.name, created: project.created },
     rooms,
   };

@@ -81,6 +81,31 @@ export function snapPoint(anchor: Point, p: Point, img: Size): Point {
   return p;
 }
 
+/** Rastet einen Knickpunkt an seinen Nachbarn ein: je einer darf x und y vorgeben. */
+export function snapCorner(p: Point, neighbours: Point[], img: Size): Point {
+  let x: number | null = null;
+  let y: number | null = null;
+  for (const n of neighbours) {
+    const s = snapPoint(n, p, img);
+    if (y === null && s.y !== p.y) y = s.y;
+    if (x === null && s.x !== p.x) x = s.x;
+  }
+  return { x: x ?? p.x, y: y ?? p.y };
+}
+
+/** Alle Punkte einer Form. */
+export const pointsOf = (s: Shape): Point[] => s.points ?? [s.a, s.b];
+
+/** Leitung mit neuem Verlauf; a und b bleiben erster und letzter Punkt. */
+export function withPoints(s: Shape, points: Point[]): Shape {
+  return { ...s, a: points[0]!, b: points[points.length - 1]!, points };
+}
+
+function mapPoints(s: Shape, f: (p: Point) => Point): Shape {
+  const moved = { ...s, a: f(s.a), b: f(s.b) };
+  return s.points ? { ...moved, points: s.points.map(f) } : moved;
+}
+
 export function distToSegment(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -92,7 +117,10 @@ export function distToSegment(p: Point, a: Point, b: Point): number {
 export function handlesOf(s: Shape): Point[] {
   switch (s.kind) {
     case 'note':
+    case 'symbol':
       return [];
+    case 'cable':
+      return pointsOf(s);
     case 'rect':
       return [s.a, s.b, { x: s.a.x, y: s.b.y }, { x: s.b.x, y: s.a.y }];
     default:
@@ -101,6 +129,7 @@ export function handlesOf(s: Shape): Point[] {
 }
 
 export function withHandle(s: Shape, index: number, p: Point): Shape {
+  if (s.kind === 'cable') return withPoints(s, pointsOf(s).map((q, i) => (i === index ? p : q)));
   switch (index) {
     case 0:
       return { ...s, a: p };
@@ -115,17 +144,15 @@ export function withHandle(s: Shape, index: number, p: Point): Shape {
 
 /** Verschiebt die Form, ohne dass sie das Bild verlässt oder sich verzerrt. */
 export function translate(s: Shape, dx: number, dy: number): Shape {
-  const mx = clamp(dx, -Math.min(s.a.x, s.b.x), 1 - Math.max(s.a.x, s.b.x));
-  const my = clamp(dy, -Math.min(s.a.y, s.b.y), 1 - Math.max(s.a.y, s.b.y));
-  return {
-    ...s,
-    a: { x: s.a.x + mx, y: s.a.y + my },
-    b: { x: s.b.x + mx, y: s.b.y + my },
-  };
+  const xs = pointsOf(s).map((p) => p.x);
+  const ys = pointsOf(s).map((p) => p.y);
+  const mx = clamp(dx, -Math.min(...xs), 1 - Math.max(...xs));
+  const my = clamp(dy, -Math.min(...ys), 1 - Math.max(...ys));
+  // Rundungsfehler dürfen einen Punkt nicht knapp aus dem Bild schieben.
+  return mapPoints(s, (p) => clampPoint({ x: p.x + mx, y: p.y + my }));
 }
 
 /** Dreht eine Form mit dem Bild um 90 Grad im Uhrzeigersinn. */
 export function rotateShape(s: Shape): Shape {
-  const r = (p: Point): Point => ({ x: 1 - p.y, y: p.x });
-  return { ...s, a: r(s.a), b: r(s.b) };
+  return mapPoints(s, (p) => ({ x: 1 - p.y, y: p.x }));
 }
