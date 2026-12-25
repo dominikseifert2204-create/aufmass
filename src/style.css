@@ -7,7 +7,8 @@
   --danger: #c4121b;
   font-family: -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--text);
-  background: var(--bg);
+  /* Farbe der Kopfzeile: iPadOS färbt damit den Bereich der Statusleiste. */
+  background: var(--panel);
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -17,6 +18,7 @@ body {
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  background: var(--panel);
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -175,7 +177,7 @@ dialog input, dialog textarea {
 }
 
 /* Projekte, Räume, Fotos */
-.view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.view { background: var(--bg); flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #title, #photo-name {
   margin: 0 8px;
   min-width: 0;
@@ -241,3 +243,21 @@ dialog input, dialog textarea {
 /* Zusatzleiste für Leitung und Symbol */
 #subbar { justify-content: center; border-bottom: 1px solid var(--button); }
 #route-done { font-size: 17px; padding: 4px 24px; }
+
+/*
+ * iPadOS zeichnet in installierten Web-Apps den oberen Rand weich. Ein fester, deckender
+ * Streifen in Kopfzeilenfarbe und Abstand zu den Knöpfen sollen das unsichtbar machen.
+ */
+@media (display-mode: standalone) {
+  body::before {
+    content: '';
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: calc(env(safe-area-inset-top) + 8px);
+    background: var(--panel);
+    pointer-events: none;
+  }
+  header.bar { padding-top: calc(env(safe-area-inset-top) + 16px); }
+}

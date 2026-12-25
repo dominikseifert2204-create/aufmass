@@ -440,7 +440,7 @@ editor.onChange = () => {
 update();
 void guard(go(lastPlace()));
 // Bei jedem Start erneut anfragen: Safari kann seine Entscheidung später ändern.
-void guard(db.listProjects().then((p) => (p.length > 0 ? requestStorage() : showStorage())));
+void guard(db.listProjects().then((p) => (p.length > 0 || standalone ? requestStorage() : showStorage())));
 
 setupOffline(
   () => {
